@@ -20,6 +20,12 @@ abstract class Registrar extends PluginBase
         $this->contact = $contact;
     }
 
+    /** 设置单次 HTTP 超时（秒），用于比价时限制上游耗时 */
+    public function setTimeout(int $seconds): void
+    {
+        $this->timeout = max(3, min(60, $seconds));
+    }
+
     abstract public function check(string $domain): array;
 
     abstract public function register(string $domain, int $years, array $contact, array $ns = []): array;

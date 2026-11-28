@@ -156,6 +156,7 @@ class DomainService
         }
         $record = Plugin::record('registrar', $name);
         $offer['title'] = $record['title'] ?? $name;
+        if (method_exists($reg['plugin'], 'setTimeout')) $reg['plugin']->setTimeout(8);
         try {
             $res = $reg['plugin']->check($domain);
         } catch (\Throwable $e) {
