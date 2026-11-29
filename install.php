@@ -1,7 +1,7 @@
 <?php
 /**
  * idceasy 一键安装向导
- * 安装完成后请删除本文件，或保留（install.lock.php 会阻止重复安装）。
+ * 安装完成后请删除本文件，或保留（install.lock.php 会阻止重复安装）。aaa
  */
 declare(strict_types=1);
 session_start();
