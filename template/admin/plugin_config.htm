@@ -6,32 +6,59 @@
   </div>
   <a class="btn" href="{admin_url('/plugins')}">返回插件</a>
 </div>
-<div class="card" style="max-width:760px">
+
+{if $requirements}
+<div class="alert error">运行条件不满足：{$requirements}</div>
+{/if}
+
+<div class="card" style="max-width:820px">
   {if $fields}
   <form method="post" action="{admin_url('/plugin/' . $type . '/' . $name)}">
     {csrf}
-    {loop $fields as $field}
-    <div class="form-row">
-      <label>{$field.label}{if $field.required} <span style="color:var(--danger)">*</span>{/if}</label>
-      {if $field.type == 'select'}
-      <select name="{$field.name}">
-        {loop $field.options as $val => $label}
-        <option value="{$val}" {if arr_get($config, $field.name) == $val}selected{/if}>{$label}</option>
-        {/loop}
-      </select>
-      {elseif $field.type == 'textarea'}
-      <textarea name="{$field.name}" rows="3">{arr_get($config, $field.name)}</textarea>
-      {elseif $field.type == 'password'}
-      <input type="password" name="{$field.name}" placeholder="已保存，留空不修改">
-      {elseif $field.type == 'checkbox'}
-      <label class="check"><input type="checkbox" name="{$field.name}" value="1" {if arr_get($config, $field.name)}checked{/if}> 启用</label>
+    <div class="form-grid">
+      {loop $fields as $field}
+      {if $field.type == 'hidden'}
+      <input type="hidden" name="{$field.name}" value="{arr_get($config, $field.name)}">
+      {elseif $field.type == 'info'}
+      <div class="alert info full" style="margin:0">{$field.label}</div>
       {else}
-      <input type="text" name="{$field.name}" value="{arr_get($config, $field.name)}">
+      <div class="form-row {if $field.type == 'textarea' || $field.type == 'code' || $field.type == 'multiselect'}full{/if}">
+        {if $field.type != 'checkbox'}
+        <label>{$field.label}{if $field.required} <span style="color:var(--danger)">*</span>{/if}</label>
+        {/if}
+        {if $field.type == 'select'}
+        <select name="{$field.name}">
+          {loop $field.options as $val => $label}
+          <option value="{$val}" {if arr_get($config, $field.name) == $val}selected{/if}>{$label}</option>
+          {/loop}
+        </select>
+        {elseif $field.type == 'multiselect'}
+        <select name="{$field.name}[]" multiple size="6">
+          {loop $field.options as $val => $label}
+          <option value="{$val}" {if in_array($val, explode(',', (string)arr_get($config, $field.name)))}selected{/if}>{$label}</option>
+          {/loop}
+        </select>
+        {elseif $field.type == 'textarea' || $field.type == 'code'}
+        <textarea {if $field.type == 'code'}class="code-input"{/if} name="{$field.name}" rows="{$field.rows ?? 5}">{arr_get($config, $field.name)}</textarea>
+        {elseif $field.type == 'password'}
+        <input type="password" name="{$field.name}" placeholder="已保存，留空不修改" autocomplete="new-password">
+        {elseif $field.type == 'checkbox'}
+        <label class="check"><input type="checkbox" name="{$field.name}" value="1" {if arr_get($config, $field.name)}checked{/if}> {$field.label}</label>
+        {elseif $field.type == 'number'}
+        <input type="number" step="0.01" name="{$field.name}" value="{arr_get($config, $field.name)}">
+        {elseif $field.type == 'color'}
+        <input type="color" name="{$field.name}" value="{if arr_get($config, $field.name)}{arr_get($config, $field.name)}{else}#2563eb{/if}" style="height:38px;padding:3px">
+        {elseif $field.type == 'date'}
+        <input type="date" name="{$field.name}" value="{arr_get($config, $field.name)}">
+        {else}
+        <input type="text" name="{$field.name}" value="{arr_get($config, $field.name)}" {if $field.required}required{/if} placeholder="{if $field.placeholder}{$field.placeholder}{/if}">
+        {/if}
+        {if $field.help}<div class="form-help">{$field.help}</div>{/if}
+      </div>
       {/if}
-      {if $field.help}<div class="form-help">{$field.help}</div>{/if}
+      {/loop}
     </div>
-    {/loop}
-    <label class="check"><input type="checkbox" name="enabled" value="1" {if $record && $record.status}checked{/if}> 启用该插件</label>
+    <label class="check" style="margin-top:6px"><input type="checkbox" name="enabled" value="1" {if $record && $record.status}checked{/if}> 启用该插件</label>
     <div class="form-actions"><button class="btn btn-primary" type="submit">保存配置</button><a class="btn" href="{admin_url('/plugins')}">取消</a></div>
   </form>
   {else}
@@ -43,23 +70,43 @@
   </form>
   {/if}
   <div class="alert info mt-3" style="margin-bottom:0">
-    配置字段由插件自身的 <code>info()['fields']</code> 定义。新增字段后重新保存即可生效。
+    配置字段由插件自身的 <code>info()['fields']</code> 定义。支持 text / password / textarea / code / select / multiselect / checkbox / number / color / date / info。
   </div>
 </div>
 
 {if $type == 'integration'}
-<div class="card" style="max-width:760px;margin-top:16px">
-  <div class="card-title"><h3>对接操作</h3><span class="small muted">出站调用</span></div>
+<div class="card" style="max-width:820px;margin-top:16px">
+  <div class="card-title"><h3>对接操作</h3><span class="small muted">出站调用 / 数据同步</span></div>
   {if !empty($info.note)}<p class="small muted">{$info.note}</p>{/if}
   <div class="flex" style="flex-wrap:wrap">
     <form method="post" action="{admin_url('/plugin/' . $type . '/' . $name . '/test')}">
       {csrf}<button class="btn" type="submit">测试连接</button>
     </form>
     <form method="post" action="{admin_url('/plugin/' . $type . '/' . $name . '/sync')}">
-      {csrf}<button class="btn" type="submit">从远端拉取客户</button>
+      {csrf}<button class="btn" type="submit">拉取客户</button>
     </form>
+    {loop $actions as $action}
+    <form method="post" action="{admin_url('/plugin/' . $type . '/' . $name . '/action')}" {if !empty($action.confirm)}data-confirm="{$action.confirm}"{/if}>
+      {csrf}<input type="hidden" name="do" value="{$action.action}">
+      <button class="btn" type="submit">{$action.label}</button>
+    </form>
+    {/loop}
   </div>
   <p class="small muted" style="margin:12px 0 0">对方调用本系统时，使用上方说明中的入站地址与密钥；本系统调用对方时，使用当前配置的出站地址。</p>
+</div>
+{/if}
+
+{if $type == 'notification' || $type == 'widget' || $type == 'report'}
+<div class="card" style="max-width:820px;margin-top:16px">
+  <div class="card-title"><h3>调试</h3></div>
+  <form method="post" action="{admin_url('/plugin/' . $type . '/' . $name . '/test')}">
+    {csrf}<button class="btn" type="submit">{if $type == 'notification'}发送测试通知{elseif $type == 'widget'}渲染挂件{else}渲染报表{/if}</button>
+  </form>
+  <p class="small muted" style="margin:12px 0 0">
+    {if $type == 'widget'}在模板中使用 <code>&#123;widget 插件ID&#125;</code> 渲染该挂件。{/if}
+    {if $type == 'notification'}启用后，系统事件会按「设置 - 通知设置」与插件事件订阅投递。{/if}
+    {if $type == 'report'}该报表会出现在后台报表页的插件报表区域。{/if}
+  </p>
 </div>
 {/if}
 {include footer}

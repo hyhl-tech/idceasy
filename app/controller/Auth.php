@@ -30,6 +30,11 @@ class Auth extends Front
             }
             if ((int)$user['status'] !== 1) return $this->error('账户已被禁用，请联系客服');
             Session::regenerate();
+            if ((int)($user['totp_enabled'] ?? 0) === 1 && (string)($user['totp_secret'] ?? '') !== '') {
+                Session::set('2fa_uid', (int)$user['id']);
+                Session::set('2fa_at', time());
+                return $this->redirect(url('/2fa'));
+            }
             Session::set('uid', (int)$user['id']);
             Session::forget('login_tries');
             Db::table('user')->where('id', $user['id'])->update([
@@ -59,7 +64,7 @@ class Auth extends Front
             $phone = trim((string)$this->request->param('phone'));
             $company = trim((string)$this->request->param('company'));
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return $this->error('请输入有效的邮箱地址');
-            if (strlen($password) < 8) return $this->error('密码至少 8 位');
+            if (strlen($password) < password_min_length()) return $this->error('密码至少 ' . password_min_length() . ' 位');
             if ((string)$this->request->param('password2') !== $password) return $this->error('两次输入的密码不一致');
             if (!$this->request->bool('agree')) return $this->error('请阅读并同意服务条款');
             if (Db::table('user')->where('email', $email)->exists()) return $this->error('该邮箱已注册，请直接登录');
@@ -85,6 +90,15 @@ class Auth extends Front
             $user = Db::table('user')->where('id', $uid)->find();
             Mailer::sendTemplate('welcome', $email, ['name' => $user['name']]);
             hook('user.registered', ['user_id' => $uid, 'email' => $email]);
+            try {
+                notify_event('user.registered', ['user_id' => $uid, 'email' => $email], [
+                    'title' => '新客户注册',
+                    'content' => $email . ' 完成注册',
+                    'url' => abs_url('/admin/client/' . $uid),
+                    'admin' => true,
+                    'user' => $user,
+                ]);
+            } catch (\Throwable $e) {}
             if ((string)cfg('require_email_verify', '0') === '1') {
                 Mailer::sendTemplate('verify', $email, [
                     'name' => $user['name'], 'url' => abs_url('/verify/' . $user['verify_token']),
@@ -102,8 +116,88 @@ class Auth extends Front
     public function logout(): Response
     {
         Session::forget('uid');
+        Session::forget('2fa_uid');
+        Session::forget('2fa_at');
         Session::regenerate();
         return $this->redirect(url('/'));
+    }
+
+    public function twoFactor(): Response
+    {
+        if (is_logged_in()) return $this->redirect(url('/user'));
+        $uid = (int)Session::get('2fa_uid', 0);
+        $at = (int)Session::get('2fa_at', 0);
+        if (!$uid || time() - $at > 600) {
+            Session::forget('2fa_uid');
+            return $this->redirect(url('/login'));
+        }
+        $user = Db::table('user')->where('id', $uid)->find();
+        if (!$user || (int)$user['status'] !== 1) return $this->redirect(url('/login'));
+        $error = '';
+        if ($this->request->isPost()) {
+            $tries = (int)Session::get('2fa_tries', 0);
+            if ($tries >= 5) {
+                $error = '验证次数过多，请重新登录';
+            } elseif (!\app\service\Totp::verify((string)$user['totp_secret'], (string)$this->request->param('code'))) {
+                Session::set('2fa_tries', $tries + 1);
+                $error = '动态验证码不正确';
+            } else {
+                Session::forget('2fa_tries');
+                Session::forget('2fa_uid');
+                Session::forget('2fa_at');
+                Session::set('uid', (int)$user['id']);
+                Db::table('user')->where('id', $user['id'])->update([
+                    'last_login_at' => now(), 'last_login_ip' => client_ip(),
+                ]);
+                Db::table('user_login_log')->insert([
+                    'user_id' => $user['id'], 'ip' => client_ip(), 'ua' => $this->request->ua(), 'created_at' => now(),
+                ]);
+                hook('user.login', ['user_id' => (int)$user['id'], 'ip' => client_ip(), '2fa' => true]);
+                return $this->redirect(url('/user'));
+            }
+        }
+        return $this->view('user/2fa', ['pendingUser' => $user, 'error' => $error]);
+    }
+
+    public function twoFactorSetup(): Response
+    {
+        if (!is_logged_in()) return $this->redirect(url('/login'));
+        $user = current_user();
+        if (!$user) return $this->redirect(url('/login'));
+        $enabled = (int)($user['totp_enabled'] ?? 0) === 1;
+        $error = '';
+        if ($this->request->isPost()) {
+            if ($this->request->param('action') === 'disable') {
+                if (!password_verify((string)$this->request->param('password'), $user['password'])) {
+                    $error = '当前密码错误';
+                } else {
+                    Db::table('user')->where('id', $user['id'])->update(['totp_enabled' => 0, 'totp_secret' => '']);
+                    return $this->success('两步验证已关闭', url('/user/security'));
+                }
+            } else {
+                $secret = (string)Session::get('totp_new_secret', '');
+                if ($secret === '') {
+                    $error = '二维码已过期，请刷新页面';
+                } elseif (!\app\service\Totp::verify($secret, (string)$this->request->param('code'))) {
+                    $error = '验证码不正确，请确认手机时间准确';
+                } else {
+                    Db::table('user')->where('id', $user['id'])->update(['totp_secret' => $secret, 'totp_enabled' => 1]);
+                    Session::forget('totp_new_secret');
+                    return $this->success('两步验证已开启', url('/user/security'));
+                }
+            }
+        }
+        $secret = '';
+        $uri = '';
+        if (!$enabled) {
+            $secret = (string)Session::get('totp_new_secret', '');
+            if ($secret === '') {
+                $secret = \app\service\Totp::secret();
+                Session::set('totp_new_secret', $secret);
+            }
+            $uri = \app\service\Totp::uri($secret, $user['email'], cfg('site_name', 'idceasy'));
+        }
+        return $this->view('user/2fa_setup', compact('user', 'enabled', 'secret', 'uri', 'error'));
     }
 
     public function forgot(): Response
@@ -133,7 +227,7 @@ class Auth extends Front
         }
         if ($this->request->isPost()) {
             $password = (string)$this->request->param('password');
-            if (strlen($password) < 8) return $this->error('密码至少 8 位');
+            if (strlen($password) < password_min_length()) return $this->error('密码至少 ' . password_min_length() . ' 位');
             if ((string)$this->request->param('password2') !== $password) return $this->error('两次密码不一致');
             Db::table('user')->where('id', $user['id'])->update([
                 'password' => password_hash($password, PASSWORD_DEFAULT),

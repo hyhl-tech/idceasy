@@ -39,6 +39,10 @@ class Front extends Controller
     protected function minPrice(int $productId): array
     {
         $row = Db::table('pricing')->where(['product_id' => $productId, 'enabled' => 1])->order('price')->find();
-        return ['price' => (float)($row['price'] ?? 0), 'cycle' => $row['cycle'] ?? 'monthly'];
+        $from = strtoupper((string)($row['currency'] ?? base_currency())) ?: base_currency();
+        return [
+            'price' => convert_currency((float)($row['price'] ?? 0), $from, display_currency()),
+            'cycle' => $row['cycle'] ?? 'monthly',
+        ];
     }
 }

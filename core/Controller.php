@@ -35,6 +35,7 @@ class Controller
 
     protected function commonVars(): array
     {
+        $path = $this->request->path();
         return [
             'title'    => '',
             'rowLinks' => [],
@@ -45,6 +46,7 @@ class Controller
             'topActions'=> [],
             'baseUrl'  => '',
             'note'     => '',
+            'exportUrl'=> str_starts_with($path, '/admin') ? ($path . '?' . http_build_query(array_merge($_GET, ['export' => 'csv']))) : '',
             'user'     => current_user(),
             'admin'    => current_admin(),
             'flashOk'  => Session::pull('ok'),

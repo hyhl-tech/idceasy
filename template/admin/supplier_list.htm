@@ -1,0 +1,46 @@
+{include header}
+<div class="adm-head">
+  <div>
+    <h1>货源 / 上游</h1>
+    <p>把 WHMCS / 魔方财务作为货源：拉取产品、加价销售、自动到上游开通与同步状态。</p>
+  </div>
+  <div class="flex">
+    <a class="btn" href="{admin_url('/plugins')}">插件市场</a>
+    <a class="btn btn-primary" href="{admin_url('/supplier/create')}">添加货源</a>
+  </div>
+</div>
+
+{if !$suppliers}
+<div class="card center" style="padding:56px">
+  <h3>还没有配置货源</h3>
+  <p class="muted">添加一个 WHMCS 或魔方财务上游，拉取产品后即可在本地销售，支付成功后自动到上游下单。</p>
+  <a class="btn btn-primary" href="{admin_url('/supplier/create')}">添加第一个货源</a>
+</div>
+{else}
+<div class="grid-3">
+  {loop $suppliers as $s}
+  <div class="card">
+    <div class="between">
+      <h3>{$s.name}</h3>
+      <span class="badge {if $s.status}ok{else}muted{/if}">{if $s.status}启用{else}停用{/if}</span>
+    </div>
+    <div class="plugin-meta mt-1">
+      <span>{option_label($drivers, $s.driver)}</span>
+      <span class="mono">{$s.api_url}</span>
+    </div>
+    <div class="kv small mt-2" style="display:grid;grid-template-columns:90px 1fr;gap:6px 10px">
+      <span class="muted">加价</span><span>{$s.markup}%</span>
+      <span class="muted">结算货币</span><span>{$s.currency}</span>
+      <span class="muted">产品 / 服务</span><span>{$s.product_count} / {$s.service_count}</span>
+      <span class="muted">上次同步</span><span>{if $s.last_sync_at}{$s.last_sync_at}{else}从未{/if}</span>
+    </div>
+    <div class="plugin-actions mt-3">
+      <a class="btn btn-sm btn-primary" href="{admin_url('/supplier/' . $s.id)}">管理</a>
+      <a class="btn btn-sm" href="{admin_url('/supplier/' . $s.id . '/edit')}">配置</a>
+      <form method="post" action="{admin_url('/supplier/' . $s.id . '/test')}">{csrf}<button class="btn btn-sm" type="submit">测试</button></form>
+    </div>
+  </div>
+  {/loop}
+</div>
+{/if}
+{include footer}

@@ -53,6 +53,12 @@ class Whmcs extends Controller
             case 'AddInvoicePayment': return $this->addPayment();
             case 'GetProducts': return $this->getProducts();
             case 'GetTLDPricing': return $this->getTldPricing();
+            case 'GetCurrencies': return $this->getCurrencies();
+            case 'GetPaymentMethods': return $this->getPaymentMethods();
+            case 'GetStats': return $this->getStats();
+            case 'GetClientsProducts': return $this->getClientsProducts();
+            case 'GetClientsDomains': return $this->getClientsDomains();
+            case 'UpdateClientProduct': return $this->updateClientProduct();
             case 'GetDomains': return $this->getDomains();
             case 'DomainRegister': return $this->domainRegister();
             case 'DomainRenew': return $this->domainRenew();
@@ -106,11 +112,14 @@ class Whmcs extends Controller
     {
         [$limit, $start] = $this->limit();
         $q = Db::table('user')->order('id', 'desc')->limit($limit, $start);
-        $email = (string)$this->request->param('search', '');
-        if ($email !== '') $q->whereRaw('(email LIKE ? OR name LIKE ?)', ['%' . $email . '%', '%' . $email . '%']);
+        $search = (string)$this->request->param('search', '');
+        if ($search !== '') $q->whereRaw('(email LIKE ? OR name LIKE ? OR company LIKE ?)', ['%' . $search . '%', '%' . $search . '%', '%' . $search . '%']);
+        $countQ = Db::table('user');
+        if ($search !== '') $countQ->whereRaw('(email LIKE ? OR name LIKE ? OR company LIKE ?)', ['%' . $search . '%', '%' . $search . '%', '%' . $search . '%']);
         $rows = $q->select();
         return $this->ok([
-            'totalresults' => Db::table('user')->count(),
+            'totalresults' => $countQ->count(),
+            'start' => $start, 'limit' => $limit,
             'clients' => array_map([$this, 'clientFormat'], $rows),
         ]);
     }
@@ -128,7 +137,27 @@ class Whmcs extends Controller
     {
         $u = $this->findClient();
         if (!$u) return $this->fail('客户不存在');
-        return $this->ok(['client' => $this->clientFormat($u)]);
+        $client = $this->clientFormat($u);
+        $client['stats'] = [
+            'products' => (int)Db::table('host')->where('user_id', $u['id'])->whereIn('status', ['active', 'suspended', 'pending'])->count(),
+            'domains' => (int)Db::table('domain')->where('user_id', $u['id'])->count(),
+            'unpaid_invoices' => (int)Db::table('invoice')->where(['user_id' => $u['id'], 'status' => 'unpaid'])->count(),
+            'balance' => (float)$u['balance'],
+        ];
+        $client['customfields'] = $this->clientCustomFields((int)$u['id']);
+        return $this->ok(['client' => $client]);
+    }
+
+    protected function clientCustomFields(int $userId): array
+    {
+        if (!class_exists('\app\service\CustomFields')) return [];
+        $out = [];
+        foreach (\app\service\CustomFields::fields('client', 'all') as $field) {
+            $out[] = [
+                'id' => (int)$field['id'], 'name' => $field['name'], 'value' => (string)\app\service\CustomFields::value('client', $userId, $field['name'], ''),
+            ];
+        }
+        return $out;
     }
 
     protected function addClient(): Response
@@ -179,8 +208,14 @@ class Whmcs extends Controller
     {
         [$limit, $start] = $this->limit();
         $q = Db::table('order')->order('id', 'desc')->limit($limit, $start);
+        $countQ = Db::table('order');
         $clientId = $this->request->int('clientid', $this->request->int('userid'));
-        if ($clientId) $q->where('user_id', $clientId);
+        if ($clientId) { $q->where('user_id', $clientId); $countQ->where('user_id', $clientId); }
+        $status = (string)$this->request->param('status', '');
+        if ($status !== '') {
+            $q->where('status', strtolower($status));
+            $countQ->where('status', strtolower($status));
+        }
         $rows = $q->select();
         $orders = [];
         foreach ($rows as $o) {
@@ -190,7 +225,7 @@ class Whmcs extends Controller
                 'invoiceid' => (int)Db::table('invoice')->where('order_id', $o['id'])->value('id', 0),
             ];
         }
-        return $this->ok(['totalresults' => Db::table('order')->count(), 'orders' => ['order' => $orders]]);
+        return $this->ok(['totalresults' => $countQ->count(), 'start' => $start, 'limit' => $limit, 'orders' => ['order' => $orders]]);
     }
 
     protected function getOrder(): Response
@@ -203,12 +238,16 @@ class Whmcs extends Controller
             $items[] = [
                 'id' => (int)$item['id'], 'type' => $item['type'], 'domain' => $item['domain'],
                 'productid' => (int)$item['product_id'], 'billingcycle' => $item['cycle'],
-                'amount' => (float)$item['amount'],
+                'qty' => (int)$item['qty'], 'amount' => (float)$item['amount'],
+                'setupfee' => (float)$item['setup_fee'], 'status' => $item['status'] ?? 'pending',
+                'hostid' => (int)$item['host_id'], 'domainid' => (int)$item['domain_id'],
             ];
         }
         return $this->ok(['order' => [
-            'id' => (int)$o['id'], 'userid' => (int)$o['user_id'], 'amount' => (float)$o['total'],
-            'status' => $this->orderStatus($o['status']), 'date' => $o['created_at'], 'items' => $items,
+            'id' => (int)$o['id'], 'ordernum' => (int)$o['id'], 'userid' => (int)$o['user_id'],
+            'amount' => (float)$o['total'], 'status' => $this->orderStatus($o['status']), 'date' => $o['created_at'],
+            'invoiceid' => (int)Db::table('invoice')->where('order_id', $o['id'])->value('id', 0),
+            'notes' => (string)$o['note'], 'items' => $items,
         ]]);
     }
 
@@ -220,16 +259,34 @@ class Whmcs extends Controller
         $domains = (array)$this->request->param('domain', []);
         $cycles = (array)$this->request->param('billingcycle', []);
         $qtys = (array)$this->request->param('qty', []);
+        $configs = (array)$this->request->param('configoptions', []);
         $items = [];
         foreach ($pids as $i => $pid) {
-            $items[] = [
+            $item = [
                 'product_id' => (int)$pid, 'domain' => (string)($domains[$i] ?? ''),
                 'cycle' => (string)($cycles[$i] ?? 'monthly'), 'qty' => max(1, (int)($qtys[$i] ?? 1)),
             ];
+            if (isset($configs[$i])) {
+                $raw = (string)$configs[$i];
+                $decoded = base64_decode($raw, true);
+                $opts = $decoded !== false ? json_decode($decoded, true) : json_decode($raw, true);
+                if (is_array($opts)) {
+                    $ids = [];
+                    foreach ($opts as $v) if (is_numeric($v)) $ids[] = (int)$v;
+                    if ($ids) $item['options'] = $ids;
+                }
+            }
+            $items[] = $item;
         }
         if (!$items) return $this->fail('缺少订单项目');
-        $res = Billing::createOrder($clientId, $items);
-        return $this->ok(['orderid' => $res['order_id'], 'invoiceid' => $res['invoice_id'], 'total' => $res['total']]);
+        $res = Billing::createOrder($clientId, $items, [
+            'coupon' => (string)$this->request->param('promo', ''),
+            'note' => (string)$this->request->param('notes', 'WHMCS AddOrder'),
+        ]);
+        return $this->ok([
+            'orderid' => $res['order_id'], 'invoiceid' => $res['invoice_id'],
+            'total' => $res['total'], 'ordernum' => $res['order_no'],
+        ]);
     }
 
     protected function acceptOrder(): Response
@@ -255,20 +312,25 @@ class Whmcs extends Controller
     {
         [$limit, $start] = $this->limit();
         $q = Db::table('invoice')->order('id', 'desc')->limit($limit, $start);
+        $countQ = Db::table('invoice');
         $clientId = $this->request->int('clientid', $this->request->int('userid'));
-        if ($clientId) $q->where('user_id', $clientId);
+        if ($clientId) { $q->where('user_id', $clientId); $countQ->where('user_id', $clientId); }
         $status = (string)$this->request->param('status', '');
-        if ($status !== '') $q->where('status', strtolower($status));
+        if ($status !== '') {
+            $q->where('status', strtolower($status));
+            $countQ->where('status', strtolower($status));
+        }
         $rows = $q->select();
         $invoices = [];
         foreach ($rows as $i) {
             $invoices[] = [
                 'id' => (int)$i['id'], 'invoicenum' => $i['invoice_no'], 'userid' => (int)$i['user_id'],
                 'date' => $i['created_at'], 'duedate' => $i['due_at'], 'total' => (float)$i['total'],
+                'balance' => round((float)$i['total'] - (float)$i['paid'], 2),
                 'status' => $this->invoiceStatus($i['status']),
             ];
         }
-        return $this->ok(['totalresults' => Db::table('invoice')->count(), 'invoices' => ['invoice' => $invoices]]);
+        return $this->ok(['totalresults' => $countQ->count(), 'start' => $start, 'limit' => $limit, 'invoices' => ['invoice' => $invoices]]);
     }
 
     protected function getInvoice(): Response
@@ -278,10 +340,21 @@ class Whmcs extends Controller
         if (!$i) return $this->fail('账单不存在');
         $items = [];
         foreach (Db::table('invoice_item')->where('invoice_id', $id)->select() as $item) {
-            $items[] = ['id' => (int)$item['id'], 'description' => $item['description'], 'amount' => (float)$item['amount']];
+            $items[] = ['id' => (int)$item['id'], 'description' => $item['description'],
+                'amount' => (float)$item['amount'], 'qty' => (int)$item['qty']];
         }
-        return $this->ok(['invoiceid' => $id, 'status' => $this->invoiceStatus($i['status']),
-            'total' => (float)$i['total'], 'items' => ['item' => $items]]);
+        $transactions = [];
+        foreach (Db::table('transaction')->where('invoice_id', $id)->order('id')->select() as $tx) {
+            $transactions[] = ['id' => (int)$tx['id'], 'gateway' => $tx['gateway'], 'transid' => $tx['trade_no'],
+                'amount' => (float)$tx['amount'], 'date' => $tx['created_at'], 'status' => $tx['status']];
+        }
+        $user = Db::table('user')->where('id', $i['user_id'])->find();
+        return $this->ok(['invoiceid' => $id, 'invoicenum' => $i['invoice_no'], 'userid' => (int)$i['user_id'],
+            'status' => $this->invoiceStatus($i['status']), 'total' => (float)$i['total'],
+            'balance' => round((float)$i['total'] - (float)$i['paid'], 2), 'paid' => (float)$i['paid'],
+            'date' => $i['created_at'], 'duedate' => $i['due_at'], 'currency' => $i['currency'],
+            'client' => $user ? $this->clientFormat($user) : null,
+            'items' => ['item' => $items], 'transactions' => ['transaction' => $transactions]]);
     }
 
     protected function createInvoice(): Response
@@ -315,27 +388,184 @@ class Whmcs extends Controller
     protected function getProducts(): Response
     {
         $products = [];
+        $whmcsCycles = ['monthly' => 'monthly', 'quarterly' => 'quarterly', 'semiannual' => 'semiannually',
+            'annual' => 'annually', 'biennial' => 'biennially', 'triennial' => 'triennially'];
+        $setupKey = ['monthly' => 'msetupfee', 'quarterly' => 'qsetupfee', 'semiannual' => 'ssetupfee',
+            'annual' => 'asetupfee', 'biennial' => 'bsetupfee', 'triennial' => 'tsetupfee'];
         foreach (Db::table('product')->where('status', 1)->order('sort')->select() as $p) {
             $pricing = [];
-            foreach (Db::table('pricing')->where('product_id', $p['id'])->select() as $pr) {
+            $standard = [];
+            $currency = base_currency();
+            foreach (Db::table('pricing')->where('product_id', $p['id'])->where('enabled', 1)->select() as $pr) {
                 $pricing[$pr['cycle']] = (float)$pr['price'];
+                $standard['pricing'][$currency][$whmcsCycles[$pr['cycle']] ?? $pr['cycle']] = (float)$pr['price'];
+                $standard['pricing'][$currency][$setupKey[$pr['cycle']] ?? 'msetupfee'] = (float)$pr['setup_fee'];
+            }
+            if (isset($standard['pricing'][$currency])) {
+                $standard['pricing'][$currency]['prefix'] = '';
+                $standard['pricing'][$currency]['suffix'] = '';
             }
             $products[] = [
-                'id' => (int)$p['id'], 'name' => $p['name'], 'type' => $p['type'],
-                'description' => strip_tags((string)$p['description']), 'pricing' => $pricing,
+                'id' => (int)$p['id'], 'pid' => (int)$p['id'], 'name' => $p['name'],
+                'type' => $p['type'], 'module' => $p['module'] ?: 'manual',
+                'servertype' => $p['type'] === 'domain' ? 'domain' : ($p['type'] === 'vps' ? 'server' : 'hostingaccount'),
+                'paytype' => 'recurring',
+                'description' => strip_tags((string)$p['description']),
+                'pricing' => $pricing,
+                'stockcontrol' => (int)$p['stock'] > 0 ? 'on' : '',
+                'qty' => (int)$p['stock'],
+                'hidden' => (int)$p['hidden'],
+                'productgroup' => (int)$p['group_id'],
+                'groupname' => (string)Db::table('product_group')->where('id', $p['group_id'])->value('name', '默认'),
+            ] + $standard;
+        }
+        return $this->ok(['products' => ['product' => $products], 'totalresults' => count($products)]);
+    }
+
+    protected function getCurrencies(): Response
+    {
+        $rows = Db::table('currency')->order('default', 'desc')->order('code')->select();
+        $out = [];
+        foreach ($rows as $c) {
+            $out[] = ['id' => (int)$c['id'], 'code' => $c['code'], 'prefix' => $c['symbol'], 'suffix' => '',
+                'format' => (int)$c['prefix'] === 1 ? 1 : 2, 'rate' => (float)$c['rate'], 'default' => (int)$c['default']];
+        }
+        return $this->ok(['currencies' => ['currency' => $out], 'default' => base_currency()]);
+    }
+
+    protected function getPaymentMethods(): Response
+    {
+        $out = [];
+        foreach (\think\Plugin::discover('gateway') as $id => $info) {
+            $record = \think\Plugin::record('gateway', $id);
+            if (!$record || (int)$record['status'] !== 1) continue;
+            $out[] = ['gateway' => $id, 'name' => $info['title'] ?? $id, 'description' => $info['description'] ?? ''];
+        }
+        $out[] = ['gateway' => 'balance', 'name' => '账户余额', 'description' => '余额支付'];
+        return $this->ok(['paymentmethods' => ['paymentmethod' => $out]]);
+    }
+
+    protected function getStats(): Response
+    {
+        $monthStart = date('Y-m-01 00:00:00');
+        return $this->ok([
+            'clients' => (int)Db::table('user')->where('status', 1)->count(),
+            'orders' => (int)Db::table('order')->count(),
+            'unpaid_invoices' => (int)Db::table('invoice')->where('status', 'unpaid')->count(),
+            'services' => (int)Db::table('host')->whereIn('status', ['active', 'suspended'])->count(),
+            'domains' => (int)Db::table('domain')->where('status', 'active')->count(),
+            'tickets_open' => (int)Db::table('ticket')->whereIn('status', ['open', 'customer_reply'])->count(),
+            'revenue_this_month' => (float)Db::table('transaction')->where('status', 'success')
+                ->where('invoice_id', '>', 0)->whereRaw('created_at >= ?', [$monthStart])->sum('amount'),
+        ]);
+    }
+
+    protected function getClientsProducts(): Response
+    {
+        [$limit, $start] = $this->limit();
+        $q = Db::table('host')->order('id', 'desc')->limit($limit, $start);
+        $countQ = Db::table('host');
+        $clientId = $this->request->int('clientid', $this->request->int('userid'));
+        if ($clientId) { $q->where('user_id', $clientId); $countQ->where('user_id', $clientId); }
+        $serviceId = $this->request->int('serviceid');
+        if ($serviceId) { $q->where('id', $serviceId); $countQ->where('id', $serviceId); }
+        $domain = (string)$this->request->param('domain', '');
+        if ($domain !== '') { $q->where('domain', $domain); $countQ->where('domain', $domain); }
+        $status = (string)$this->request->param('status', '');
+        if ($status !== '') { $q->where('status', strtolower($status)); $countQ->where('status', strtolower($status)); }
+        $rows = $q->select();
+        $products = [];
+        foreach ($rows as $h) {
+            $product = Db::table('product')->where('id', $h['product_id'])->find();
+            $products[] = [
+                'id' => (int)$h['id'], 'serviceid' => (int)$h['id'], 'userid' => (int)$h['user_id'],
+                'pid' => (int)$h['product_id'], 'productid' => (int)$h['product_id'],
+                'name' => $product['name'] ?? $h['domain'], 'domain' => $h['domain'],
+                'username' => $h['username'], 'password' => '', 'status' => ucfirst($h['status']),
+                'billingcycle' => $h['cycle'], 'nextduedate' => $h['next_due'],
+                'regdate' => $h['created_at'], 'serverid' => (int)$h['server_id'],
+                'servertype' => $product['module'] ?? 'manual', 'module' => $product['module'] ?? 'manual',
+                'ipaddress' => $h['ip'], 'remoteid' => $h['remote_id'],
             ];
         }
-        return $this->ok(['products' => ['product' => $products]]);
+        return $this->ok(['totalresults' => $countQ->count(), 'start' => $start, 'limit' => $limit,
+            'products' => ['product' => $products]]);
+    }
+
+    protected function getClientsDomains(): Response
+    {
+        [$limit, $start] = $this->limit();
+        $q = Db::table('domain')->order('id', 'desc')->limit($limit, $start);
+        $countQ = Db::table('domain');
+        $clientId = $this->request->int('clientid', $this->request->int('userid'));
+        if ($clientId) { $q->where('user_id', $clientId); $countQ->where('user_id', $clientId); }
+        $rows = $q->select();
+        $domains = [];
+        foreach ($rows as $d) {
+            $domains[] = [
+                'id' => (int)$d['id'], 'domainid' => (int)$d['id'], 'userid' => (int)$d['user_id'],
+                'domain' => $d['domain'], 'registrar' => $d['registrar'],
+                'registrationdate' => $d['reg_date'], 'nextduedate' => $d['next_due'],
+                'expirydate' => $d['expire_date'], 'status' => ucfirst($d['status']),
+                'autorenew' => (int)$d['auto_renew'], 'donotrenew' => (int)$d['auto_renew'] === 1 ? 0 : 1,
+                'idprotection' => (int)$d['privacy'], 'locked' => (int)$d['lock'],
+            ];
+        }
+        return $this->ok(['totalresults' => $countQ->count(), 'start' => $start, 'limit' => $limit,
+            'domains' => ['domain' => $domains]]);
+    }
+
+    protected function updateClientProduct(): Response
+    {
+        $id = $this->request->int('serviceid', $this->request->int('id'));
+        $host = $id ? Db::table('host')->where('id', $id)->find() : null;
+        if (!$host) return $this->fail('服务不存在');
+        $data = [];
+        $due = (string)$this->request->param('nextduedate', '');
+        if ($due !== '') {
+            $ts = strtotime($due);
+            if (!$ts) return $this->fail('到期时间格式不正确');
+            $data['next_due'] = date('Y-m-d H:i:s', $ts);
+        }
+        $status = (string)$this->request->param('status', '');
+        if ($status !== '') {
+            $map = ['active' => 'active', 'suspended' => 'suspended', 'terminated' => 'terminated',
+                'cancelled' => 'cancelled', 'pending' => 'pending', 'fraud' => 'suspended'];
+            $key = strtolower($status);
+            if (!isset($map[$key])) return $this->fail('未知状态');
+            $data['status'] = $map[$key];
+        }
+        foreach (['domain' => 'domain', 'username' => 'username'] as $f => $field) {
+            $v = $this->request->param($f);
+            if ($v !== null && $v !== '') $data[$field] = (string)$v;
+        }
+        $password = (string)$this->request->param('password');
+        if ($password !== '') {
+            if (strlen($password) < 8) return $this->fail('密码至少 8 位');
+            $data['password'] = encrypt_str($password);
+        }
+        $notes = (string)$this->request->param('notes', '');
+        if ($notes !== '') $data['notes'] = $notes;
+        if ($data) Db::table('host')->where('id', $id)->update($data + ['updated_at' => now()]);
+        hook('host.updated', ['host_id' => $id, 'data' => $data]);
+        return $this->ok(['serviceid' => $id]);
     }
 
     protected function getTldPricing(): Response
     {
         $out = [];
+        $byCurrency = [];
         foreach (Db::table('domain_tld')->where('status', 1)->select() as $t) {
-            $out[$t['tld']] = ['register' => (float)$t['register_price'], 'renew' => (float)$t['renew_price'],
-                'transfer' => (float)$t['transfer_price'], 'currency' => $t['currency']];
+            $currency = strtoupper((string)($t['currency'] ?: base_currency()));
+            $row = [
+                'register' => (float)$t['register_price'], 'renew' => (float)$t['renew_price'],
+                'transfer' => (float)$t['transfer_price'], 'currency' => $currency,
+                'grace' => 0, 'redemption' => 0,
+            ];
+            $out[$t['tld']] = $row;
+            $byCurrency[$currency][$t['tld']] = $row;
         }
-        return $this->ok(['pricing' => $out]);
+        return $this->ok(['pricing' => $out, 'pricing_by_currency' => $byCurrency, 'default_currency' => base_currency()]);
     }
 
     protected function getDomains(): Response

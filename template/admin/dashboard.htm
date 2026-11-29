@@ -1,4 +1,9 @@
 {include header}
+{if $upgradeNeeded}
+<div class="alert warn">
+  检测到数据库结构不是最新版本。请先备份数据库，然后访问 <a href="{url('/upgrade.php')}" target="_blank">升级向导</a> 执行幂等升级。
+</div>
+{/if}
 <div class="adm-head">
   <div>
     <h1>仪表盘</h1>

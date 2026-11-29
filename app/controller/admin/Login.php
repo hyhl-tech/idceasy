@@ -30,6 +30,11 @@ class Login extends Controller
             }
             if ((int)$admin['status'] !== 1) return $this->error('该账户已被禁用');
             Session::regenerate();
+            if ((int)($admin['totp_enabled'] ?? 0) === 1 && (string)($admin['totp_secret'] ?? '') !== '') {
+                Session::set('2fa_aid', (int)$admin['id']);
+                Session::set('2fa_at', time());
+                return Response::redirect(admin_url('/2fa'));
+            }
             Session::set('aid', (int)$admin['id']);
             Session::forget('admin_tries');
             Session::forget('admin_until');
@@ -41,6 +46,15 @@ class Login extends Controller
                 'ip' => client_ip(), 'created_at' => now(),
             ]);
             hook('admin.login', ['admin_id' => (int)$admin['id']]);
+            if ((string)cfg('admin_login_notify', '0') === '1') {
+                try {
+                    notify_event('admin.login', ['admin_id' => (int)$admin['id'], 'ip' => client_ip()], [
+                        'title' => '管理员登录提醒',
+                        'content' => $admin['username'] . ' 于 ' . now() . ' 从 ' . client_ip() . ' 登录后台',
+                        'admin' => true,
+                    ]);
+                } catch (\Throwable $e) {}
+            }
             return Response::redirect(admin_url('/'));
         }
         return $this->view('login');
@@ -49,6 +63,8 @@ class Login extends Controller
     public function logout(): Response
     {
         Session::forget('aid');
+        Session::forget('2fa_aid');
+        Session::forget('2fa_at');
         Session::regenerate();
         return Response::redirect(admin_url('/login'));
     }

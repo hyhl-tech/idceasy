@@ -54,9 +54,19 @@ class Home extends Front
             ?: Db::table('product')->where('id', (int)$slug)->where('status', 1)->find();
         if (!$product) return $this->notFound('产品不存在或已下架');
         $pricing = Db::table('pricing')->where(['product_id' => $product['id'], 'enabled' => 1])->select();
+        foreach ($pricing as &$pr) {
+            $from = strtoupper((string)($pr['currency'] ?? base_currency())) ?: base_currency();
+            $pr['display_price'] = convert_currency((float)$pr['price'], $from, display_currency());
+            $pr['display_setup_fee'] = convert_currency((float)$pr['setup_fee'], $from, display_currency());
+        }
+        unset($pr);
         $options = Db::table('product_option')->where('product_id', $product['id'])->order('sort')->select();
         foreach ($options as &$opt) {
             $opt['values'] = Db::table('product_option_value')->where('option_id', $opt['id'])->order('sort')->select();
+            foreach ($opt['values'] as &$v) {
+                $v['display_price'] = convert_currency((float)$v['price'], base_currency(), display_currency());
+            }
+            unset($v);
         }
         unset($opt);
         $group = Db::table('product_group')->where('id', $product['group_id'])->find();

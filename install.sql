@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS `ice_admin` (
   `email` varchar(120) DEFAULT '',
   `role_id` int unsigned DEFAULT 1,
   `status` tinyint NOT NULL DEFAULT 1,
+  `totp_secret` varchar(64) DEFAULT '',
+  `totp_enabled` tinyint NOT NULL DEFAULT 0,
   `last_login_at` datetime DEFAULT NULL,
   `last_login_ip` varchar(45) DEFAULT '',
   `created_at` datetime DEFAULT NULL,
@@ -54,6 +56,8 @@ CREATE TABLE IF NOT EXISTS `ice_user` (
   `affiliate_code` varchar(32) DEFAULT '',
   `referred_by` int unsigned DEFAULT 0,
   `lang` varchar(10) DEFAULT 'zh-cn',
+  `totp_secret` varchar(64) DEFAULT '',
+  `totp_enabled` tinyint NOT NULL DEFAULT 0,
   `last_login_at` datetime DEFAULT NULL,
   `last_login_ip` varchar(45) DEFAULT '',
   `created_at` datetime DEFAULT NULL,
@@ -209,6 +213,7 @@ CREATE TABLE IF NOT EXISTS `ice_order_item` (
   `setup_fee` decimal(12,2) NOT NULL DEFAULT 0.00,
   `options` text,
   `amount` decimal(12,2) NOT NULL DEFAULT 0.00,
+  `status` varchar(20) NOT NULL DEFAULT 'pending',
   `host_id` int unsigned DEFAULT 0,
   `domain_id` int unsigned DEFAULT 0,
   PRIMARY KEY (`id`),
@@ -361,6 +366,9 @@ CREATE TABLE IF NOT EXISTS `ice_host` (
   `remote_id` varchar(120) DEFAULT '',
   `ip` varchar(60) DEFAULT '',
   `notes` text,
+  `auto_renew` tinyint NOT NULL DEFAULT 1,
+  `cancel_at` datetime DEFAULT NULL,
+  `cancel_reason` varchar(255) DEFAULT '',
   `next_due` datetime DEFAULT NULL,
   `created_at` datetime DEFAULT NULL,
   `updated_at` datetime DEFAULT NULL,
@@ -400,6 +408,7 @@ CREATE TABLE IF NOT EXISTS `ice_ticket_reply` (
   `admin_id` int unsigned DEFAULT 0,
   `message` mediumtext,
   `attachment` varchar(255) DEFAULT '',
+  `is_internal` tinyint NOT NULL DEFAULT 0,
   `created_at` datetime DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_reply_ticket` (`ticket_id`)
@@ -604,4 +613,143 @@ CREATE TABLE IF NOT EXISTS `ice_tax_rule` (
   `priority` int NOT NULL DEFAULT 0,
   `status` tinyint NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------
+-- 货源 / 上游供应商
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `ice_supplier` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `name` varchar(80) NOT NULL,
+  `driver` varchar(20) NOT NULL DEFAULT 'whmcs',
+  `api_url` varchar(255) NOT NULL DEFAULT '',
+  `identifier` varchar(120) DEFAULT '',
+  `secret` varchar(255) DEFAULT '',
+  `api_key` varchar(255) DEFAULT '',
+  `currency` varchar(10) DEFAULT 'CNY',
+  `markup` decimal(8,2) NOT NULL DEFAULT 20.00,
+  `auto_price` tinyint NOT NULL DEFAULT 1,
+  `auto_sync` tinyint NOT NULL DEFAULT 0,
+  `status` tinyint NOT NULL DEFAULT 1,
+  `product_group_id` int unsigned NOT NULL DEFAULT 0,
+  `server_group_id` int unsigned NOT NULL DEFAULT 0,
+  `server_id` int unsigned NOT NULL DEFAULT 0,
+  `config` mediumtext,
+  `last_sync_at` datetime DEFAULT NULL,
+  `created_at` datetime DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_supplier_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `ice_supplier_product` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `supplier_id` int unsigned NOT NULL,
+  `product_id` int unsigned NOT NULL DEFAULT 0,
+  `remote_id` varchar(120) NOT NULL,
+  `remote_type` varchar(30) DEFAULT 'host',
+  `name` varchar(160) DEFAULT '',
+  `remote_data` longtext,
+  `cost` text,
+  `currency` varchar(10) DEFAULT 'CNY',
+  `markup` decimal(8,2) NOT NULL DEFAULT 0.00,
+  `auto_price` tinyint NOT NULL DEFAULT 1,
+  `status` tinyint NOT NULL DEFAULT 1,
+  `synced_at` datetime DEFAULT NULL,
+  `created_at` datetime DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_supplier_remote` (`supplier_id`,`remote_id`),
+  KEY `idx_supplier_product` (`product_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `ice_supplier_service` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `supplier_id` int unsigned NOT NULL,
+  `host_id` int unsigned NOT NULL,
+  `remote_id` varchar(120) DEFAULT '',
+  `remote_data` longtext,
+  `remote_status` varchar(30) DEFAULT '',
+  `expires_at` datetime DEFAULT NULL,
+  `last_sync_at` datetime DEFAULT NULL,
+  `created_at` datetime DEFAULT NULL,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_supplier_host` (`supplier_id`,`host_id`),
+  KEY `idx_supplier_service_host` (`host_id`),
+  KEY `idx_supplier_service_remote` (`remote_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `ice_supplier_log` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `supplier_id` int unsigned NOT NULL DEFAULT 0,
+  `action` varchar(60) DEFAULT '',
+  `status` varchar(20) DEFAULT 'success',
+  `request` mediumtext,
+  `response` mediumtext,
+  `message` varchar(255) DEFAULT '',
+  `created_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_supplier_log` (`supplier_id`,`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------
+-- 后台自定义：字段、菜单、通知日志
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `ice_custom_field` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `entity` varchar(20) NOT NULL DEFAULT 'client',
+  `name` varchar(60) NOT NULL,
+  `label` varchar(120) NOT NULL,
+  `type` varchar(20) NOT NULL DEFAULT 'text',
+  `options` text,
+  `default_value` varchar(255) DEFAULT '',
+  `required` tinyint NOT NULL DEFAULT 0,
+  `active` tinyint NOT NULL DEFAULT 1,
+  `show_client` tinyint NOT NULL DEFAULT 1,
+  `show_admin` tinyint NOT NULL DEFAULT 1,
+  `help` varchar(255) DEFAULT '',
+  `sort` int NOT NULL DEFAULT 0,
+  `created_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_custom_entity_name` (`entity`,`name`),
+  KEY `idx_custom_entity` (`entity`,`sort`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `ice_custom_value` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `field_id` int unsigned NOT NULL,
+  `entity` varchar(20) NOT NULL DEFAULT '',
+  `entity_id` int unsigned NOT NULL DEFAULT 0,
+  `value` text,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_custom_value` (`field_id`,`entity_id`),
+  KEY `idx_custom_value_entity` (`entity`,`entity_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `ice_admin_menu` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `group_title` varchar(60) NOT NULL DEFAULT '自定义',
+  `title` varchar(80) NOT NULL,
+  `url` varchar(255) NOT NULL DEFAULT '',
+  `perm` varchar(80) NOT NULL DEFAULT '*',
+  `icon` varchar(30) DEFAULT 'link',
+  `target` varchar(20) DEFAULT '',
+  `sort` int NOT NULL DEFAULT 0,
+  `status` tinyint NOT NULL DEFAULT 1,
+  `created_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `ice_notification_log` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `channel` varchar(60) DEFAULT '',
+  `event` varchar(60) DEFAULT '',
+  `target` varchar(255) DEFAULT '',
+  `status` varchar(20) DEFAULT 'success',
+  `message` text,
+  `created_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_notification_event` (`event`,`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

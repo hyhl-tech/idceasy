@@ -1,0 +1,15 @@
+{include header}
+<div class="adm-head"><div><h1>后台两步验证</h1><p>账户 {$admin.username} 已开启两步验证。</p></div></div>
+<div class="card" style="max-width:460px">
+  {if $error}<div class="alert error">{$error}</div>{/if}
+  <form method="post" action="{admin_url('/2fa')}">
+    {csrf}
+    <div class="form-row">
+      <label>动态验证码</label>
+      <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus style="letter-spacing:.4em;font-size:20px;text-align:center">
+    </div>
+    <button class="btn btn-primary btn-block" type="submit">验证并进入后台</button>
+  </form>
+  <div class="form-help mt-2 center"><a href="{admin_url('/login')}">返回登录</a></div>
+</div>
+{include footer}

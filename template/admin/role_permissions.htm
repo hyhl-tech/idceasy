@@ -1,0 +1,41 @@
+{include header}
+<div class="adm-head">
+  <div>
+    <h1>权限矩阵：{$role.name}</h1>
+    <p>{if $role.id == 1}超级管理员拥有全部权限，无需配置。{else}该角色下有 {$staffCount} 个员工；保存后立即生效。{/if}</p>
+  </div>
+  <a class="btn" href="{admin_url('/roles')}">返回角色列表</a>
+</div>
+
+{if $role.id == 1}
+<div class="alert info">角色 1 是内置超级管理员，拥有 <code>*</code> 权限。如需受限角色，请新建一个角色并分配员工。</div>
+{/if}
+
+<form method="post" action="{admin_url('/role/' . $role.id . '/permissions')}">
+  {csrf}
+  <div class="grid-2">
+    {loop $catalog as $group => $prefixes}
+    <div class="card">
+      <div class="card-title"><h3>{$group}</h3></div>
+      {loop $prefixes as $prefix => $actions}
+      <div style="margin-bottom:14px">
+        <div class="between" style="margin-bottom:6px">
+          <span class="mono small muted">{$prefix}.*</span>
+          <label class="check small"><input type="checkbox" name="perms[]" value="{$prefix}.*" {if in_array($prefix . '.*', $current) || in_array('*', $current)}checked{/if} {if $role.id == 1}disabled{/if}> 全部</label>
+        </div>
+        <div class="flex" style="flex-wrap:wrap;gap:8px 16px">
+          {loop $actions as $action => $label}
+          <label class="check small"><input type="checkbox" name="perms[]" value="{$prefix}.{$action}" {if in_array($prefix . '.' . $action, $current) || in_array($prefix . '.*', $current) || in_array('*', $current)}checked{/if} {if $role.id == 1}disabled{/if}> {$label}</label>
+          {/loop}
+        </div>
+      </div>
+      {/loop}
+    </div>
+    {/loop}
+  </div>
+  <div class="form-actions">
+    {if $role.id != 1}<button class="btn btn-primary" type="submit">保存权限</button>{/if}
+    <a class="btn" href="{admin_url('/roles')}">取消</a>
+  </div>
+</form>
+{include footer}

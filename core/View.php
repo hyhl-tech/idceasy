@@ -53,7 +53,8 @@ class View
             ob_end_clean();
             throw $e;
         }
-        return ob_get_clean();
+        $__html = ob_get_clean();
+        return Plugin::filter('view.render', $__html, ['template' => $templateName, 'theme' => $themeName]);
     }
 
     protected static function themeVersion(string $theme, string $file): string
@@ -95,6 +96,11 @@ class View
         // CSRF
         $html = str_replace('{csrf}', '<?= csrf_field() ?>', $html);
 
+        // 插件挂件 {widget name}
+        $html = preg_replace_callback('/\{widget\s+([a-zA-Z0-9_\-]+)\}/', function ($m) {
+            return '<?= widget(\'' . $m[1] . '\') ?>';
+        }, $html);
+
         // 循环
         $html = preg_replace_callback('/\{loop\s+(.+?)\s+as\s+(\$[a-zA-Z_]\w*)(?:\s*=>\s*(\$[a-zA-Z_]\w*))?\}/', function ($m) {
             $source = self::expr(trim($m[1]));
@@ -133,7 +139,7 @@ class View
         }, $html);
 
         // 函数调用 {money($x)}
-        $allowed = 'url|asset|cfg|money|e|date|number_format|count|round|floor|ceil|strtoupper|strtolower|ucfirst|substr|nl2br|implode|in_array|empty|isset|max|min|abs|intval|floatval|json_encode|htmlspecialchars|str_replace|trim|sprintf|time|format_bytes|cycle_text|status_text|first_char|mask_email|http_build_query|paginate_links|abs_url|admin_url|option_label|strtotime|number_format|arr_get|nl2br|strip_tags|mb_substr|date_format_str';
+        $allowed = 'url|asset|cfg|money|e|date|number_format|count|round|floor|ceil|strtoupper|strtolower|ucfirst|substr|nl2br|implode|in_array|empty|isset|max|min|abs|intval|floatval|json_encode|htmlspecialchars|str_replace|trim|sprintf|time|format_bytes|cycle_text|status_text|first_char|mask_email|http_build_query|paginate_links|abs_url|admin_url|option_label|strtotime|number_format|arr_get|strip_tags|mb_substr|date_format_str|widget|plugin_assets|csrf_field|custom_fields_html|custom_field_value|can|current_user|current_admin|convert_currency|base_currency|cycle_months|format_date|csv_export';
         $html = preg_replace_callback('/\{(' . $allowed . ')\(([^{}]*)\)\}/', function ($m) {
             return '<?= e(' . $m[1] . '(' . self::expr($m[2]) . ')) ?>';
         }, $html);

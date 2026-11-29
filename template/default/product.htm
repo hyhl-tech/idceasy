@@ -21,8 +21,8 @@
                 {loop $pricing as $pr}
                 <tr>
                   <td>{cycle_text($pr.cycle)}</td>
-                  <td class="num"><strong>{money($pr.price)}</strong></td>
-                  <td class="num">{if $pr.setup_fee > 0}{money($pr.setup_fee)}{else}免{/if}</td>
+                  <td class="num"><strong>{money($pr.display_price)}</strong></td>
+                  <td class="num">{if $pr.display_setup_fee > 0}{money($pr.display_setup_fee)}{else}免{/if}</td>
                 </tr>
                 {/loop}
               </tbody>
@@ -53,7 +53,7 @@
                 <input type="radio" name="cycle" value="{$pr.cycle}" {if $pr.cycle == 'monthly' || count($pricing) == 1}checked{/if}>
                 <span>{cycle_text($pr.cycle)}</span>
               </span>
-              <strong>{money($pr.price)}</strong>
+              <strong>{money($pr.display_price)}</strong>
             </label>
             {/loop}
           </div>
@@ -79,14 +79,14 @@
               {loop $opt.values as $v}
               <label class="check" style="margin:4px 0">
                 <input type="checkbox" name="options[]" value="{$v.id}">
-                <span>{$v.name}{if $v.price > 0} <span class="muted">+{money($v.price)}</span>{/if}</span>
+                <span>{$v.name}{if $v.display_price > 0} <span class="muted">+{money($v.display_price)}</span>{/if}</span>
               </label>
               {/loop}
             {else}
               <select name="options[]" {if $opt.required}required{/if}>
                 <option value="">请选择</option>
                 {loop $opt.values as $v}
-                <option value="{$v.id}">{$v.name}{if $v.price > 0} (+{money($v.price)}){/if}</option>
+                <option value="{$v.id}">{$v.name}{if $v.display_price > 0} (+{money($v.display_price)}){/if}</option>
                 {/loop}
               </select>
             {/if}

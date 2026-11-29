@@ -5,6 +5,7 @@
     <p>共 {$rows.total} 条记录</p>
   </div>
   <div class="flex">
+    {if $exportUrl}<a class="btn" href="{$exportUrl}">导出 CSV</a>{/if}
     {if $topActions}
     {loop $topActions as $action}
     <a class="btn {$action.class}" href="{$action.url}">{$action.label}</a>

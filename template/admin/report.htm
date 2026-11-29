@@ -84,4 +84,40 @@
     </table></div>
   </div>
 </div>
+
+{if $pluginReports}
+<div class="card mt-3">
+  <div class="card-title"><h3>插件报表</h3><span class="small muted">由 report 插件提供</span></div>
+  <div class="flex" style="flex-wrap:wrap">
+    {loop $pluginReports as $pr}
+    <a class="btn btn-sm {if $activePlugin == $pr.id}btn-primary{/if}" href="{admin_url('/reports', ['year' => $year, 'plugin' => $pr.id])}">{$pr.title}</a>
+    {/loop}
+    {if $activePlugin}<a class="btn btn-sm" href="{admin_url('/reports', ['year' => $year])}">收起</a>{/if}
+  </div>
+  {if $pluginResult}
+  <div class="mt-3">
+    {if !empty($pluginResult.summary)}
+    <div class="grid-3">
+      {loop $pluginResult.summary as $s}
+      <div class="stat"><div class="label">{$s.label}</div><div class="value">{$s.value}</div></div>
+      {/loop}
+    </div>
+    {/if}
+    {if !empty($pluginResult.html)}
+    <div class="mt-3">{:arr_get($pluginResult, 'html')}</div>
+    {elseif !empty($pluginResult.columns)}
+    <div class="table-wrap mt-3"><table class="table">
+      <thead><tr>{loop $pluginResult.columns as $col}<th>{$col.label}</th>{/loop}</tr></thead>
+      <tbody>
+        {loop $pluginResult.rows as $row}
+        <tr>{loop $pluginResult.columns as $col}<td>{arr_get($row, $col.field)}</td>{/loop}</tr>
+        {/loop}
+        {if !$pluginResult.rows}<tr><td colspan="12" class="empty">暂无数据</td></tr>{/if}
+      </tbody>
+    </table></div>
+    {/if}
+  </div>
+  {/if}
+</div>
+{/if}
 {include footer}

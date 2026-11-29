@@ -48,6 +48,7 @@ class Provision
         if (!$host) return ['ok' => false, 'error' => '服务不存在'];
         $product = Db::table('product')->where('id', $host['product_id'])->find();
         if (!$product) return ['ok' => false, 'error' => '产品不存在'];
+        $user = Db::table('user')->where('id', $host['user_id'])->find();
         $server = $host['server_id'] ? Db::table('server')->where('id', $host['server_id'])->find() : null;
         if (!$server && $product['module'] !== 'manual') {
             $server = self::pickServer($product);
@@ -55,11 +56,12 @@ class Provision
         }
         return [
             'ok' => true,
-            'host' => $host, 'product' => $product, 'server' => $server,
+            'host' => $host, 'product' => $product, 'server' => $server, 'user' => $user,
             'params' => [
                 'host_id' => $hostId, 'domain' => $host['domain'], 'username' => $host['username'],
                 'password' => decrypt_str($host['password']), 'product_id' => $product['id'],
                 'product_name' => $product['name'], 'cycle' => $host['cycle'],
+                'host' => $host, 'product' => $product, 'user' => $user,
                 'server' => $server, 'config' => $server ? self::configFor($server) : [],
             ],
         ];
@@ -87,8 +89,9 @@ class Provision
             $res = ['ok' => false, 'error' => $e->getMessage()];
         }
         if (!empty($res['ok'])) {
+            $pending = !empty($res['pending']) || str_starts_with((string)($res['remote_id'] ?? ''), 'order:');
             Db::table('host')->where('id', $hostId)->update([
-                'status' => 'active',
+                'status' => $pending ? 'pending' : (string)($res['status'] ?? 'active'),
                 'remote_id' => (string)($res['remote_id'] ?? ''),
                 'ip' => (string)($res['ip'] ?? ''),
                 'username' => (string)($res['username'] ?? $host['username']),
@@ -99,6 +102,15 @@ class Provision
                 Db::table('host')->where('id', $hostId)->update(['server_id' => (int)$res['server_id']]);
             }
             hook('host.provisioned', ['host_id' => $hostId, 'result' => $res]);
+            try {
+                $user = Db::table('user')->where('id', $host['user_id'])->find();
+                notify_event('host.provisioned', ['host_id' => $hostId, 'result' => $res], [
+                    'title' => '服务已开通 ' . $host['domain'],
+                    'content' => '客户 ' . ($user['email'] ?? ('#' . $host['user_id'])) . ' 的服务已开通',
+                    'url' => abs_url('/admin/host/' . $hostId),
+                    'admin' => true,
+                ]);
+            } catch (\Throwable $e) {}
             self::notifyHostCreated($hostId);
         }
         return $res;
@@ -184,6 +196,50 @@ class Provision
         }
     }
 
+    /** 上游续费（供应商模块实现 renew 时调用） */
+    public static function renew(int $hostId, int $months = 1): array
+    {
+        $ctx = self::params($hostId);
+        if (!$ctx['ok']) return $ctx;
+        if (($ctx['host']['module'] ?: 'manual') === 'manual') return ['ok' => true, 'manual' => true];
+        try {
+            $plugin = self::module($ctx['host']['module'], $ctx['params']['config']);
+            if (!method_exists($plugin, 'renew')) return ['ok' => true, 'unsupported' => true];
+            return $plugin->renew($ctx['params'], max(1, $months));
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /** 取消 / 到期停止（供应商模块实现 cancel 时调用） */
+    public static function cancel(int $hostId, string $reason = ''): array
+    {
+        $ctx = self::params($hostId);
+        if (!$ctx['ok']) return $ctx;
+        if (($ctx['host']['module'] ?: 'manual') === 'manual') return ['ok' => true, 'manual' => true];
+        try {
+            $plugin = self::module($ctx['host']['module'], $ctx['params']['config']);
+            if (!method_exists($plugin, 'cancel')) return ['ok' => true, 'unsupported' => true];
+            return $plugin->cancel($ctx['params'], $reason);
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    public static function console(int $hostId): array
+    {
+        $ctx = self::params($hostId);
+        if (!$ctx['ok']) return $ctx;
+        if (($ctx['host']['module'] ?: 'manual') === 'manual') return ['ok' => false, 'error' => '人工服务无控制台'];
+        try {
+            $plugin = self::module($ctx['host']['module'], $ctx['params']['config']);
+            if (!method_exists($plugin, 'console')) return ['ok' => false, 'error' => '该模块不支持控制台'];
+            return $plugin->console($ctx['params']);
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
     public static function usage(int $hostId): array
     {
         $ctx = self::params($hostId);
@@ -234,10 +290,14 @@ class Provision
         $user = Db::table('user')->where('id', $host['user_id'])->find();
         if (!$user) return;
         $server = $host['server_id'] ? Db::table('server')->where('id', $host['server_id'])->find() : null;
+        $module = (string)($host['module'] ?: 'manual');
+        $panel = ($module === 'supplier' || ($server && $server['module'] === 'supplier'))
+            ? abs_url('/user/service/' . $hostId)
+            : ($server ? ('https://' . $server['host'] . ':' . ($server['port'] ?: 2083)) : abs_url('/user/services'));
         Mailer::sendTemplate('host_created', $user['email'], [
             'name' => $user['name'] ?: $user['email'], 'domain' => $host['domain'],
-            'panel' => $server ? ('https://' . $server['host'] . ':' . ($server['port'] ?: 2083)) : abs_url('/user/services'),
-            'username' => $host['username'], 'password' => '（请登录会员中心查看）',
+            'panel' => $panel, 'username' => $host['username'],
+            'password' => '（请登录会员中心查看）', 'url' => abs_url('/user/service/' . $hostId),
         ], false);
     }
 }

@@ -5,6 +5,7 @@
 namespace app\controller\admin;
 
 use think\Db;
+use think\Plugin;
 use think\Response;
 
 class Report extends Base
@@ -58,9 +59,25 @@ class Report extends Base
         $gateways = Db::select('SELECT gateway, COUNT(*) AS c, SUM(amount) AS s FROM ' . Db::prefix()
             . 'transaction WHERE status = "success" AND amount > 0 AND YEAR(created_at) = ? GROUP BY gateway ORDER BY s DESC', [$year]);
 
+        $pluginReports = [];
+        $pluginResult = null;
+        $activePlugin = (string)$this->request->param('plugin', '');
+        foreach (Plugin::records() as $record) {
+            if ($record['type'] !== 'report' || (int)$record['status'] !== 1) continue;
+            $pluginReports[] = ['id' => $record['name'], 'title' => $record['title'] ?: $record['name']];
+        }
+        if ($activePlugin !== '' && Plugin::enabled('report', $activePlugin)) {
+            try {
+                $pluginResult = Plugin::make('report', $activePlugin, Plugin::config('report', $activePlugin))
+                    ->render(['year' => $year]);
+            } catch (\Throwable $e) {
+                $pluginResult = ['title' => '报表渲染失败', 'html' => '<div class="alert error">' . e($e->getMessage()) . '</div>'];
+            }
+        }
+
         return $this->view('report', compact(
             'year', 'monthly', 'revenue', 'refunds', 'orders', 'clients', 'tax',
-            'byStatus', 'topProducts', 'topClients', 'gateways'
+            'byStatus', 'topProducts', 'topClients', 'gateways', 'pluginReports', 'pluginResult', 'activePlugin'
         ));
     }
 }

@@ -1,0 +1,91 @@
+{include header}
+<div class="adm-head">
+  <div>
+    <h1>{if $supplier}编辑货源：{$supplier.name}{else}添加货源{/if}</h1>
+    <p>货源是产品与服务的上游。保存后系统会自动创建对应的本地上游节点与产品分组。</p>
+  </div>
+  <a class="btn" href="{admin_url('/suppliers')}">返回列表</a>
+</div>
+
+<form method="post" action="{admin_url($supplier ? '/supplier/' . $supplier.id . '/edit' : '/supplier/create')}">
+  {csrf}
+  <div class="grid-2" style="align-items:start">
+    <div class="card">
+      <div class="card-title"><h3>基础信息</h3></div>
+      <div class="form-grid">
+        <div class="form-row full"><label>货源名称</label><input type="text" name="name" value="{arr_get($supplier, 'name')}" required placeholder="例如：XX 云上游"></div>
+        <div class="form-row"><label>驱动</label>
+          <select name="driver">
+            {loop \app\service\Supplier::drivers() as $key => $label}
+            <option value="{$key}" {if arr_get($supplier, 'driver') == $key}selected{/if}>{$label}</option>
+            {/loop}
+          </select>
+        </div>
+        <div class="form-row"><label>结算货币</label><input type="text" name="currency" value="{if arr_get($supplier, 'currency')}{arr_get($supplier, 'currency')}{else}CNY{/if}" placeholder="CNY / USD"></div>
+        <div class="form-row full"><label>接口地址</label><input type="text" name="api_url" value="{arr_get($supplier, 'api_url')}" required placeholder="https://whmcs.example.com 或 https://cube.example.com"></div>
+        <div class="form-row"><label>API Identifier（WHMCS）</label><input type="text" name="identifier" value="{arr_get($supplier, 'identifier')}" autocomplete="off"></div>
+        <div class="form-row"><label>API Secret（WHMCS）</label><input type="password" name="secret" placeholder="{if arr_get($supplier, 'secret')}已保存，留空不修改{else}请输入 Secret{/if}" autocomplete="new-password"></div>
+        <div class="form-row full"><label>Bridge Key（魔方财务）</label><input type="password" name="api_key" placeholder="{if arr_get($supplier, 'api_key')}已保存，留空不修改{else}请输入 X-ICE-KEY{/if}" autocomplete="new-password"></div>
+        <div class="form-row"><label>默认加价（%）</label><input type="number" step="0.01" name="markup" value="{if arr_get($supplier, 'markup') !== null}{arr_get($supplier, 'markup')}{else}20{/if}"></div>
+        <div class="form-row"><label>未知货币汇率（1 本位币 = ? 外币）</label><input type="number" step="0.0001" name="exchange_rate" value="{arr_get($supplier.config, 'exchange_rate')}" placeholder="货币表里没有时使用"></div>
+        <div class="form-row"><label>请求超时（秒）</label><input type="number" name="timeout" value="{if arr_get($supplier.config, 'timeout')}{arr_get($supplier.config, 'timeout')}{else}30{/if}"></div>
+        <div class="form-row"><label>产品分组</label>
+          <select name="product_group_id">
+            <option value="0">自动创建「货源 - 名称」</option>
+            {loop $groups as $g}
+            <option value="{$g.id}" {if arr_get($supplier, 'product_group_id') == $g.id}selected{/if}>{$g.name}</option>
+            {/loop}
+          </select>
+        </div>
+        <div class="form-row"><label>服务器分组</label>
+          <select name="server_group_id">
+            <option value="0">自动创建「货源 - 名称」</option>
+            {loop $serverGroups as $g}
+            <option value="{$g.id}" {if arr_get($supplier, 'server_group_id') == $g.id}selected{/if}>{$g.name}</option>
+            {/loop}
+          </select>
+        </div>
+        <div class="form-row full">
+          <label class="check"><input type="checkbox" name="status" value="1" {if !$supplier || arr_get($supplier, 'status')}checked{/if}> 启用该货源</label>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <div class="card-title"><h3>同步与定价</h3></div>
+        <label class="check mb-2"><input type="checkbox" name="auto_price" value="1" {if !$supplier || arr_get($supplier, 'auto_price')}checked{/if}> 按上游成本自动更新售价</label>
+        <label class="check mb-2"><input type="checkbox" name="auto_sync" value="1" {if arr_get($supplier, 'auto_sync')}checked{/if}> 计划任务自动拉取产品与服务状态</label>
+        <div class="form-help">关闭自动定价后，同步只创建缺失的周期价格，不覆盖你手工调整的售价。</div>
+      </div>
+
+      <div class="card mt-2">
+        <div class="card-title"><h3>履约参数</h3></div>
+        <div class="form-grid">
+          <div class="form-row"><label>WHMCS 支付方式</label><input type="text" name="paymentmethod" value="{if arr_get($supplier.config, 'paymentmethod')}{arr_get($supplier.config, 'paymentmethod')}{else}mailin{/if}"></div>
+          <div class="form-row"><label>WHMCS 续费模式</label>
+            <select name="renew_mode">
+              <option value="update" {if arr_get($supplier.config, 'renew_mode') == 'update'}selected{/if}>更新到期日</option>
+              <option value="order" {if arr_get($supplier.config, 'renew_mode') == 'order'}selected{/if}>重新下单</option>
+            </select>
+          </div>
+        </div>
+        <label class="check mb-2"><input type="checkbox" name="auto_accept" value="1" {if !$supplier || arr_get($supplier.config, 'auto_accept')}checked{/if}> WHMCS 下单后自动 AcceptOrder</label>
+        <label class="check mb-2"><input type="checkbox" name="module_create" value="1" {if arr_get($supplier.config, 'module_create')}checked{/if}> 找到服务后额外调用 ModuleCreate</label>
+        <label class="check mb-2"><input type="checkbox" name="noinvoice" value="1" {if arr_get($supplier.config, 'noinvoice')}checked{/if}> WHMCS 不生成账单</label>
+        <label class="check mb-2"><input type="checkbox" name="noemail" value="1" {if !$supplier || arr_get($supplier.config, 'noemail')}checked{/if}> WHMCS 不发送邮件</label>
+        <label class="check mb-2"><input type="checkbox" name="auto_pay" value="1" {if !$supplier || arr_get($supplier.config, 'auto_pay')}checked{/if}> 魔方下单后自动支付账单</label>
+        <label class="check mb-2"><input type="checkbox" name="sign" value="1" {if arr_get($supplier.config, 'sign')}checked{/if}> 魔方 Bridge 使用 HMAC 签名</label>
+        <label class="check mb-2"><input type="checkbox" name="verify_ssl" value="1" {if !$supplier || arr_get($supplier.config, 'verify_ssl')}checked{/if}> 校验上游 TLS 证书</label>
+        <div class="form-help">如果上游使用自签证书，可以关闭校验；生产环境建议保持开启。</div>
+      </div>
+
+      <div class="card mt-2">
+        <div class="form-row"><label>备注</label><textarea name="note" rows="3" placeholder="例如：仅用于香港节点，结算周期月结">{arr_get($supplier.config, 'note')}</textarea></div>
+      </div>
+
+      <div class="form-actions"><button class="btn btn-primary" type="submit">保存货源</button><a class="btn" href="{admin_url('/suppliers')}">取消</a></div>
+    </div>
+  </div>
+</form>
+{include footer}

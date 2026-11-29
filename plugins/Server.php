@@ -48,6 +48,18 @@ abstract class Server extends PluginBase
         return $this->fail('该模块不支持升降配');
     }
 
+    /** 上游续费；返回 ['ok'=>true,'expire_date'=>'Y-m-d H:i:s'] */
+    public function renew(array $params, int $months = 1): array
+    {
+        return $this->fail('该模块不支持上游续费');
+    }
+
+    /** 客户申请取消 / 到期取消 */
+    public function cancel(array $params, string $reason = ''): array
+    {
+        return $this->fail('该模块不支持取消');
+    }
+
     /** 返回 ['ok'=>true,'disk'=>['used'=>..,'limit'=>..],'bandwidth'=>[...],'raw'=>[]] */
     public function usage(array $params): array
     {
@@ -58,6 +70,12 @@ abstract class Server extends PluginBase
     public function loginUrl(array $params): array
     {
         return $this->fail('该模块不支持面板登录');
+    }
+
+    /** 控制台 / VNC / 序列号地址 */
+    public function console(array $params): array
+    {
+        return $this->fail('该模块不支持控制台');
     }
 
     /** 服务器级连通性测试 */

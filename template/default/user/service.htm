@@ -43,6 +43,12 @@
             <form method="post" action="{url('/user/service/' . $host.id . '/renew')}">
               {csrf}<button class="btn btn-ghost btn-sm" type="submit">续费</button>
             </form>
+            {if !$host.cancel_at}
+            <form method="post" action="{url('/user/service/' . $host.id . '/cancel')}" data-confirm="确定申请取消该服务？到期后将自动终止。">
+              {csrf}<input type="hidden" name="reason" value="客户申请取消">
+              <button class="btn btn-ghost btn-sm" type="submit">申请取消</button>
+            </form>
+            {/if}
           </div>
         </div>
 
@@ -79,8 +85,9 @@
             <span class="k">产品</span><span class="v">{$product.name}</span>
             <span class="k">计费周期</span><span class="v">{cycle_text($host.cycle)}</span>
             <span class="k">下次到期</span><span class="v">{$host.next_due}</span>
-            <span class="k">自动续费</span><span class="v">到期前 14 天生成账单</span>
+            <span class="k">自动续费</span><span class="v">{if $host.auto_renew}开启{else}关闭{/if}</span>
           </div>
+          {:custom_fields_values('host', $host.id, 'client')}
         </div>
       </div>
     </main>

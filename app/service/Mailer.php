@@ -77,6 +77,7 @@ class Mailer
                 Db::table('email_queue')->where('id', $row['id'])->update([
                     'attempts' => $attempts,
                     'status' => $attempts >= 3 ? 'failed' : 'pending',
+                    'last_error' => '发送失败，请查看邮件日志',
                 ]);
             }
         }

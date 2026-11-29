@@ -59,4 +59,23 @@ class Base extends Controller
         }
         return $saved;
     }
+
+    protected function wantsExport(): bool
+    {
+        return (string)$this->request->param('export') === 'csv';
+    }
+
+    /** @param array $headers [field => label] */
+    protected function exportCsv(string $filename, array $headers, array $rows, ?callable $formatter = null): Response
+    {
+        $out = [];
+        foreach ($rows as $row) {
+            $line = $formatter ? $formatter($row) : $row;
+            foreach ($line as $k => $v) {
+                if (is_string($v)) $line[$k] = trim(strip_tags($v));
+            }
+            $out[] = $line;
+        }
+        return csv_response($filename, $headers, $out);
+    }
 }

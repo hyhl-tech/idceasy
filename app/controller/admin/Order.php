@@ -23,6 +23,20 @@ class Order extends Base
         }
         $status = (string)$this->request->param('status', '');
         if ($status !== '') $q->where('status', $status);
+        if ($this->wantsExport()) {
+            $rows = $q->limit(5000)->select();
+            return $this->exportCsv('orders-' . date('Ymd') . '.csv', [
+                'order_no' => '订单号', 'user' => '客户', 'total' => '金额', 'status' => '状态',
+                'currency' => '货币', 'created_at' => '下单时间',
+            ], $rows, function ($r) {
+                $user = Db::table('user')->where('id', $r['user_id'])->find();
+                return [
+                    'order_no' => $r['order_no'], 'user' => $user['email'] ?? $r['user_id'],
+                    'total' => $r['total'], 'status' => status_text($r['status']),
+                    'currency' => $r['currency'], 'created_at' => $r['created_at'],
+                ];
+            });
+        }
         $pagination = $q->order('id', 'desc')->paginate(20, $this->pageNo());
         foreach ($pagination['data'] as &$row) {
             $row['user'] = Db::table('user')->where('id', $row['user_id'])->find();
@@ -44,7 +58,8 @@ class Order extends Base
             'filters' => [
                 ['type' => 'text', 'name' => 'keyword', 'placeholder' => '订单号 / 邮箱 / ID', 'value' => $keyword],
                 ['type' => 'select', 'name' => 'status', 'options' => [
-                    'pending' => '待支付', 'paid' => '已支付', 'active' => '已开通', 'cancelled' => '已取消', 'fraud' => '风险',
+                    'pending' => '待支付', 'paid' => '已支付', 'processing' => '处理中', 'active' => '已开通',
+                    'cancelled' => '已取消', 'fraud' => '风险', 'refunded' => '已退款',
                 ], 'value' => $status],
             ],
             'baseUrl' => admin_url('/orders'),
@@ -69,7 +84,7 @@ class Order extends Base
     {
         if (!$this->request->isPost()) return $this->redirect(admin_url('/order/' . $id));
         $status = (string)$this->request->param('status');
-        if (!in_array($status, ['pending', 'paid', 'active', 'cancelled', 'fraud', 'refunded'], true)) {
+        if (!in_array($status, ['pending', 'paid', 'processing', 'active', 'cancelled', 'fraud', 'refunded'], true)) {
             return $this->error('无效状态');
         }
         Db::table('order')->where('id', $id)->update(['status' => $status]);
@@ -83,5 +98,16 @@ class Order extends Base
         Billing::activateOrder($id);
         $this->logAction('手动开通订单', ['order_id' => $id]);
         return $this->success('已执行开通流程，请检查服务状态');
+    }
+
+    public function custom(int $id): Response
+    {
+        if (!$this->request->isPost()) return $this->redirect(admin_url('/order/' . $id));
+        try {
+            \app\service\CustomFields::save('order', $id, (array)$this->request->param('cf', []));
+            return $this->success('自定义字段已保存');
+        } catch (\Throwable $e) {
+            return $this->error($e->getMessage());
+        }
     }
 }

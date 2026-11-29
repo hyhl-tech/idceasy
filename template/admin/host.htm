@@ -21,8 +21,18 @@
         <span class="muted">用户名</span><span>{$host.username}</span>
         <span class="muted">密码</span><span><code>{$plainPassword}</code></span>
         <span class="muted">下次到期</span><span>{$host.next_due}</span>
+        <span class="muted">自动续费</span><span>{if $host.auto_renew}开启{else}关闭{/if}</span>
+        {if $host.cancel_at}
+        <span class="muted">取消申请</span><span style="color:var(--danger)">{$host.cancel_at}（{$host.cancel_reason}）</span>
+        {/if}
         <span class="muted">创建时间</span><span>{$host.created_at}</span>
       </div>
+      {if $host.cancel_at}
+      <form method="post" action="{admin_url('/host/' . $host.id . '/action')}" class="mt-2">
+        {csrf}<input type="hidden" name="action" value="clear_cancel">
+        <button class="btn btn-sm" type="submit">撤销取消申请</button>
+      </form>
+      {/if}
     </div>
 
     <div class="card mt-2">
@@ -94,6 +104,14 @@
     {if $host.notes}
     <div class="card mt-2"><div class="card-title"><h3>备注</h3></div><p class="small muted" style="margin:0">{$host.notes}</p></div>
     {/if}
+    <div class="card mt-2">
+      <div class="card-title"><h3>自定义字段</h3></div>
+      <form method="post" action="{admin_url('/host/' . $host.id . '/action')}">
+        {csrf}<input type="hidden" name="action" value="custom">
+        {:custom_fields_html('host', $host.id, 'admin')}
+        <button class="btn btn-sm btn-primary" type="submit">保存自定义字段</button>
+      </form>
+    </div>
   </div>
 </div>
 {include footer}

@@ -23,6 +23,20 @@ class Invoice extends Base
         }
         $status = (string)$this->request->param('status', '');
         if ($status !== '') $q->where('status', $status);
+        if ($this->wantsExport()) {
+            $rows = $q->limit(5000)->select();
+            return $this->exportCsv('invoices-' . date('Ymd') . '.csv', [
+                'invoice_no' => '账单号', 'user' => '客户', 'total' => '金额', 'paid' => '已付',
+                'status' => '状态', 'currency' => '货币', 'due_at' => '到期', 'created_at' => '创建',
+            ], $rows, function ($r) {
+                $user = Db::table('user')->where('id', $r['user_id'])->find();
+                return [
+                    'invoice_no' => $r['invoice_no'], 'user' => $user['email'] ?? $r['user_id'],
+                    'total' => $r['total'], 'paid' => $r['paid'], 'status' => status_text($r['status']),
+                    'currency' => $r['currency'], 'due_at' => $r['due_at'], 'created_at' => $r['created_at'],
+                ];
+            });
+        }
         $pagination = $q->order('id', 'desc')->paginate(20, $this->pageNo());
         foreach ($pagination['data'] as &$row) {
             $row['user'] = Db::table('user')->where('id', $row['user_id'])->find();
@@ -117,6 +131,17 @@ class Invoice extends Base
         ], false);
         $this->logAction('发送账单提醒', ['invoice_id' => $id]);
         return $this->success('提醒邮件已发送');
+    }
+
+    public function custom(int $id): Response
+    {
+        if (!$this->request->isPost()) return $this->redirect(admin_url('/invoice/' . $id));
+        try {
+            \app\service\CustomFields::save('invoice', $id, (array)$this->request->param('cf', []));
+            return $this->success('自定义字段已保存');
+        } catch (\Throwable $e) {
+            return $this->error($e->getMessage());
+        }
     }
 
     public function create(): Response

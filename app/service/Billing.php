@@ -9,7 +9,7 @@ use think\Db;
 class Billing
 {
     /* ---------------------------- 优惠码 ---------------------------- */
-    public static function couponCheck(string $code, float $subtotal): array
+    public static function couponCheck(string $code, float $subtotal, ?string $currency = null): array
     {
         $code = strtoupper(trim($code));
         if ($code === '') return ['ok' => false, 'error' => '请输入优惠码'];
@@ -21,12 +21,16 @@ class Billing
         if ((int)$coupon['max_uses'] > 0 && (int)$coupon['uses'] >= (int)$coupon['max_uses']) {
             return ['ok' => false, 'error' => '优惠码使用次数已满'];
         }
-        if ((float)$coupon['min_total'] > 0 && $subtotal < (float)$coupon['min_total']) {
-            return ['ok' => false, 'error' => '订单满 ' . money($coupon['min_total']) . ' 可用'];
+        $currency = $currency ?: display_currency();
+        $minTotal = convert_currency((float)$coupon['min_total'], base_currency(), $currency);
+        if ($minTotal > 0 && $subtotal < $minTotal) {
+            return ['ok' => false, 'error' => '订单满 ' . money($minTotal, $currency) . ' 可用'];
         }
-        $discount = $coupon['type'] === 'percent'
-            ? $subtotal * (float)$coupon['value'] / 100
-            : (float)$coupon['value'];
+        if ($coupon['type'] === 'percent') {
+            $discount = $subtotal * (float)$coupon['value'] / 100;
+        } else {
+            $discount = convert_currency((float)$coupon['value'], base_currency(), $currency);
+        }
         $discount = round(min($discount, $subtotal), 2);
         return ['ok' => true, 'error' => '', 'discount' => $discount, 'coupon' => $coupon];
     }
@@ -38,7 +42,7 @@ class Billing
         if (!$user) throw new \RuntimeException('用户不存在');
         if (!$items) throw new \RuntimeException('购物车为空');
 
-        $currency = $user['currency'] ?: cfg('currency', 'CNY');
+        $currency = strtoupper((string)($user['currency'] ?: cfg('currency', 'CNY'))) ?: 'CNY';
         $subtotal = 0.0;
         $prepared = [];
 
@@ -59,14 +63,15 @@ class Billing
                 if ($type === 'transfer') {
                     $authCode = trim((string)($item['auth_code'] ?? ''));
                     if (strlen($authCode) < 6) throw new \RuntimeException('请填写正确的域名转移密码（EPP Code）');
-                    $unit = (float)($tldRow['transfer_price'] ?: $tldRow['register_price']);
+                    $rawUnit = (float)($tldRow['transfer_price'] ?: $tldRow['register_price']);
+                    $unit = convert_currency($rawUnit, (string)($tldRow['currency'] ?? base_currency()), $currency);
                     $registrar = (string)($tldRow['registrar'] ?: cfg('domain_default_registrar', 'namesilo'));
                     $options = ['auth_code' => $authCode];
                     $name = '.' . $tld . ' 域名转入 ' . $domain;
                 } else {
                     $quote = DomainService::priceForOrder($domain, $years, (string)($item['registrar'] ?? ''));
                     if (!$quote['ok']) throw new \RuntimeException($quote['error'] ?? '域名报价失败');
-                    $unit = (float)$quote['price'];
+                    $unit = convert_currency((float)$quote['price'], base_currency(), $currency);
                     $registrar = (string)$quote['registrar'];
                     $name = '.' . $tld . ' 域名注册 ' . $domain;
                 }
@@ -93,8 +98,9 @@ class Billing
                     'product_id' => $pid, 'cycle' => $cycle, 'enabled' => 1,
                 ])->find();
                 if (!$pricing) throw new \RuntimeException($product['name'] . ' 未配置该计费周期');
-                $unit = (float)$pricing['price'];
-                $setup = (float)$pricing['setup_fee'];
+                $priceCurrency = (string)($pricing['currency'] ?? base_currency());
+                $unit = convert_currency((float)$pricing['price'], $priceCurrency, $currency);
+                $setup = convert_currency((float)$pricing['setup_fee'], $priceCurrency, $currency);
 
                 $optionIds = array_values(array_unique(array_map('intval', (array)($item['options'] ?? []))));
                 $optionAmount = 0.0;
@@ -105,7 +111,7 @@ class Billing
                         ->where('product_id', $pid)->column('id');
                     foreach ($values as $v) {
                         if (!in_array((int)$v['option_id'], array_map('intval', $valid), true)) continue;
-                        $optionAmount += (float)$v['price'];
+                        $optionAmount += convert_currency((float)$v['price'], base_currency(), $currency);
                         $optionNames[] = $v['name'];
                     }
                 }
@@ -124,7 +130,7 @@ class Billing
         $discount = 0.0;
         $couponId = 0;
         if (!empty($opts['coupon'])) {
-            $check = self::couponCheck((string)$opts['coupon'], $subtotal);
+            $check = self::couponCheck((string)$opts['coupon'], $subtotal, $currency);
             if (!$check['ok']) throw new \RuntimeException($check['error']);
             $discount = $check['discount'];
             $couponId = (int)$check['coupon']['id'];
@@ -153,7 +159,7 @@ class Billing
                     'type' => $p['type'], 'qty' => $p['qty'], 'cycle' => $p['cycle'],
                     'unit_price' => $p['unit_price'], 'setup_fee' => $p['setup_fee'],
                     'options' => json_encode($p['options'], JSON_UNESCAPED_UNICODE),
-                    'amount' => $p['amount'], 'host_id' => 0, 'domain_id' => 0,
+                    'amount' => $p['amount'], 'status' => 'pending', 'host_id' => 0, 'domain_id' => 0,
                 ]);
             }
             if ($couponId) Db::table('coupon')->where('id', $couponId)->increment('uses');
@@ -172,6 +178,15 @@ class Billing
         ]);
 
         hook('order.created', ['order_id' => $orderId, 'order_no' => $orderNo, 'user_id' => $userId]);
+        try {
+            notify_event('order.created', ['order_id' => $orderId, 'order_no' => $orderNo, 'user_id' => $userId], [
+                'title' => '新订单 ' . $orderNo,
+                'content' => '客户 #' . $userId . ' 下单，金额 ' . money($total, $currency),
+                'url' => abs_url('/admin/order/' . $orderId),
+                'admin' => true,
+                'user' => $user,
+            ]);
+        } catch (\Throwable $e) {}
         if ($total <= 0.01) {
             self::markPaid($invoice['id'], 'free', 'FREE' . $orderNo, 0, 0, '0 元订单自动支付');
         }
@@ -244,7 +259,8 @@ class Billing
     {
         $paidNow = false;
         $orderId = 0;
-        $result = Db::transaction(function () use ($invoiceId, $gateway, $tradeNo, $amount, $fee, $remark, &$paidNow, &$orderId) {
+        $overpay = 0.0;
+        $result = Db::transaction(function () use ($invoiceId, $gateway, $tradeNo, $amount, $fee, $remark, &$paidNow, &$orderId, &$overpay) {
             $invoice = Db::first('SELECT * FROM ' . Db::prefix() . 'invoice WHERE id = ? FOR UPDATE', [$invoiceId]);
             if (!$invoice) return ['ok' => false, 'error' => '账单不存在'];
             if ($invoice['status'] === 'paid') return ['ok' => true, 'paid' => false, 'msg' => '账单已支付', 'invoice' => $invoice];
@@ -252,7 +268,13 @@ class Billing
                 return ['ok' => true, 'paid' => false, 'msg' => '重复回调已忽略', 'invoice' => $invoice];
             }
             $amount = round($amount, 2);
-            if ($gateway === 'balance') {
+            $total = round((float)$invoice['total'], 2);
+            $paidBefore = round((float)$invoice['paid'], 2);
+            $due = round(max(0, $total - $paidBefore), 2);
+            if ($total > 0 && $amount <= 0) return ['ok' => false, 'error' => '支付金额必须大于 0'];
+            $applied = min($amount, $due);
+            $extra = round(max(0, $amount - $due), 2);
+            if ($gateway === 'balance' && $amount > 0) {
                 $payer = Db::first('SELECT * FROM ' . Db::prefix() . 'user WHERE id = ? FOR UPDATE', [$invoice['user_id']]);
                 if (!$payer || (float)$payer['balance'] + 0.001 < $amount) {
                     return ['ok' => false, 'error' => '账户余额不足'];
@@ -265,20 +287,31 @@ class Billing
                 'amount' => $amount, 'fee' => $fee, 'currency' => $invoice['currency'],
                 'status' => 'success', 'remark' => $remark, 'created_at' => now(),
             ]);
-            $paid = round((float)$invoice['paid'] + $amount, 2);
-            $isPaid = $paid + 0.001 >= (float)$invoice['total'];
+            $paid = round($paidBefore + $applied, 2);
+            $isPaid = $paid + 0.001 >= $total;
             Db::table('invoice')->where('id', $invoiceId)->update([
-                'paid' => $paid, 'status' => $isPaid ? 'paid' : 'unpaid',
+                'paid' => $isPaid ? $total : $paid, 'status' => $isPaid ? 'paid' : 'unpaid',
                 'paid_at' => $isPaid ? now() : null,
             ]);
+            if ($extra > 0) {
+                // 超额支付自动转入余额，避免客户多付的钱丢失
+                Db::table('user')->where('id', $invoice['user_id'])->increment('balance', $extra);
+                Db::table('transaction')->insert([
+                    'user_id' => $invoice['user_id'], 'invoice_id' => 0, 'gateway' => 'overpay',
+                    'trade_no' => 'OVP' . $invoiceId . '-' . date('YmdHis') . random_int(100, 999),
+                    'amount' => $extra, 'fee' => 0, 'currency' => $invoice['currency'],
+                    'status' => 'success', 'remark' => '超额支付转入余额', 'created_at' => now(),
+                ]);
+                $overpay = $extra;
+            }
             $orderId = (int)$invoice['order_id'];
             if ($isPaid && $orderId) {
                 Db::table('order')->where('id', $orderId)->update([
-                    'status' => 'paid', 'paid_amount' => $paid, 'paid_at' => now(),
+                    'status' => 'paid', 'paid_amount' => $total, 'paid_at' => now(),
                 ]);
             }
             $paidNow = $isPaid;
-            return ['ok' => true, 'paid' => $isPaid, 'invoice' => $invoice, 'order_id' => $orderId];
+            return ['ok' => true, 'paid' => $isPaid, 'invoice' => $invoice, 'order_id' => $orderId, 'overpay' => $extra];
         });
 
         if (!$result['ok']) return $result;
@@ -305,7 +338,19 @@ class Billing
                     log_write('billing', '订单开通失败 #' . $orderId . ': ' . $e->getMessage());
                 }
             }
+            if ($overpay > 0) {
+                hook('balance.changed', ['user_id' => (int)$invoice['user_id'], 'amount' => $overpay, 'remark' => '超额支付转入余额']);
+            }
             hook('invoice.paid', ['invoice_id' => $invoiceId, 'amount' => $amount, 'gateway' => $gateway]);
+            try {
+                notify_event('invoice.paid', ['invoice_id' => $invoiceId, 'amount' => $amount, 'gateway' => $gateway], [
+                    'title' => '账单已支付 ' . $invoice['invoice_no'],
+                    'content' => '金额 ' . money($amount, $invoice['currency']) . '，渠道 ' . $gateway,
+                    'url' => abs_url('/admin/invoice/' . $invoiceId),
+                    'admin' => true,
+                    'user' => $user,
+                ]);
+            } catch (\Throwable $e) {}
             if ($user) {
                 try {
                     Mailer::sendTemplate('payment_received', $user['email'], [
@@ -317,7 +362,7 @@ class Billing
                 }
             }
         }
-        return ['ok' => true, 'paid' => $paidNow, 'msg' => $paidNow ? '支付成功' : '已记录付款'];
+        return ['ok' => true, 'paid' => $paidNow, 'msg' => $paidNow ? '支付成功' : '已记录付款', 'overpay' => $overpay];
     }
 
     public static function payWithBalance(int $invoiceId, int $userId): array
@@ -335,22 +380,40 @@ class Billing
     {
         $order = Db::table('order')->where('id', $orderId)->find();
         if (!$order) return;
-        if (in_array($order['status'], ['active', 'completed'], true)) return;
+        if ($order['status'] === 'completed') return;
         $user = Db::table('user')->where('id', $order['user_id'])->find();
         $items = Db::table('order_item')->where('order_id', $orderId)->select();
+        $anyProcessed = false;
 
         foreach ($items as $item) {
+            if (in_array((string)($item['status'] ?? ''), ['active', 'completed', 'terminated'], true)) continue;
             try {
                 if ($item['type'] === 'renewal') {
-                    if ((int)$item['host_id'] > 0) self::renewHost((int)$item['host_id'], $item['cycle']);
-                    if ((int)$item['domain_id'] > 0) DomainService::renew((int)$item['domain_id'], max(1, (int)$item['qty']));
+                    $ok = true;
+                    $error = '';
+                    if ((int)$item['host_id'] > 0) {
+                        $ok = self::renewHost((int)$item['host_id'], $item['cycle']);
+                        if (!$ok) $error = '上游或本地续费失败';
+                    }
+                    if ($ok && (int)$item['domain_id'] > 0) {
+                        $res = DomainService::renew((int)$item['domain_id'], max(1, (int)$item['qty']));
+                        if (empty($res['ok'])) { $ok = false; $error = (string)($res['error'] ?? '域名续费失败'); }
+                    }
+                    self::markItem($item, $ok ? 'active' : 'failed');
+                    $anyProcessed = true;
+                    if (!$ok) log_write('billing', '续费失败 #' . $item['id'] . ': ' . $error);
                     continue;
                 }
                 if ($item['type'] === 'upgrade' && (int)$item['host_id'] > 0) {
                     self::applyUpgrade((int)$item['host_id'], (int)$item['product_id'], $item['cycle']);
+                    self::markItem($item, 'active');
+                    $anyProcessed = true;
                     continue;
                 }
-                if ((int)$item['domain_id'] > 0) continue;
+                if ((int)$item['domain_id'] > 0) {
+                    self::markItem($item, 'active');
+                    continue;
+                }
 
                 if ($item['type'] === 'domain' || $item['type'] === 'transfer' || ($item['product_id'] && self::productType((int)$item['product_id']) === 'domain')) {
                     $domainId = self::createDomainRecord($item, $user, $order);
@@ -358,39 +421,91 @@ class Billing
                     if ($item['type'] === 'transfer') {
                         $opts = json_decode((string)$item['options'], true) ?: [];
                         $res = DomainService::transfer($domainId, (string)($opts['auth_code'] ?? ''));
-                        if (!$res['ok']) {
-                            log_write('domain', '转入失败 ' . $item['domain'] . ': ' . $res['error']);
-                            hook('domain.register_failed', ['domain_id' => $domainId, 'error' => $res['error']]);
-                        }
                     } else {
                         $res = DomainService::register($domainId);
-                        if (!$res['ok']) {
-                            log_write('domain', '注册失败 ' . $item['domain'] . ': ' . $res['error']);
-                            hook('domain.register_failed', ['domain_id' => $domainId, 'error' => $res['error']]);
+                    }
+                    if (empty($res['ok'])) {
+                        log_write('domain', '域名履约失败 ' . $item['domain'] . ': ' . ($res['error'] ?? ''));
+                        hook('domain.register_failed', ['domain_id' => $domainId, 'error' => $res['error'] ?? '']);
+                        self::markItem($item, 'failed');
+                    } else {
+                        self::markItem($item, 'active');
+                    }
+                    $anyProcessed = true;
+                } else {
+                    $hostId = (int)($item['host_id'] ?? 0);
+                    $targets = [];
+                    if ($hostId > 0 && Db::table('host')->where('id', $hostId)->exists()) {
+                        $targets[] = $hostId;
+                    } else {
+                        $qty = max(1, min(10, (int)($item['qty'] ?? 1)));
+                        for ($i = 0; $i < $qty; $i++) {
+                            $hid = self::createHostRecord($item, $user, $order);
+                            $targets[] = $hid;
+                            if ($i === 0) Db::table('order_item')->where('id', $item['id'])->update(['host_id' => $hid]);
                         }
                     }
-                } else {
-                    $hostId = self::createHostRecord($item, $user, $order);
-                    Db::table('order_item')->where('id', $item['id'])->update(['host_id' => $hostId]);
-                    $res = Provision::create($hostId);
-                    if (!$res['ok']) {
-                        log_write('provision', '开通失败 host#' . $hostId . ': ' . $res['error']);
-                        hook('host.create_failed', ['host_id' => $hostId, 'error' => $res['error']]);
+                    $product = Db::table('product')->where('id', $item['product_id'])->find();
+                    $autoSetup = $product ? (int)$product['auto_setup'] === 1 : true;
+                    $states = [];
+                    foreach ($targets as $hid) {
+                        $existingHost = Db::table('host')->where('id', $hid)->find();
+                        if ($existingHost && $existingHost['status'] === 'active') {
+                            $states[] = 'active';
+                            continue;
+                        }
+                        if (!$autoSetup) {
+                            hook('host.manual_setup', ['host_id' => $hid, 'product_id' => (int)$item['product_id']]);
+                            $states[] = 'pending';
+                            continue;
+                        }
+                        $res = Provision::create($hid);
+                        if (empty($res['ok'])) {
+                            log_write('provision', '开通失败 host#' . $hid . ': ' . ($res['error'] ?? ''));
+                            hook('host.create_failed', ['host_id' => $hid, 'error' => $res['error'] ?? '']);
+                            $states[] = 'failed';
+                        } elseif (!empty($res['manual'])) {
+                            $states[] = 'pending';
+                        } else {
+                            $states[] = empty($res['pending']) ? 'active' : 'pending';
+                        }
                     }
+                    $state = in_array('failed', $states, true) ? 'failed'
+                        : (in_array('pending', $states, true) ? 'pending' : 'active');
+                    self::markItem($item, $state);
+                    $anyProcessed = true;
                 }
             } catch (\Throwable $e) {
+                self::markItem($item, 'failed');
                 log_write('billing', '订单项处理失败 #' . $item['id'] . ': ' . $e->getMessage());
             }
         }
 
-        Db::table('order')->where('id', $orderId)->update(['status' => 'active']);
-        hook('order.activated', ['order_id' => $orderId, 'user_id' => $order['user_id']]);
+        $pending = Db::table('order_item')->where('order_id', $orderId)->whereIn('status', ['pending', 'failed'])->count();
+        Db::table('order')->where('id', $orderId)->update([
+            'status' => $pending > 0 ? 'processing' : 'active',
+        ]);
+        hook('order.activated', ['order_id' => $orderId, 'user_id' => $order['user_id'], 'pending' => $pending]);
+        try {
+            notify_event('order.activated', ['order_id' => $orderId, 'user_id' => $order['user_id'], 'pending' => $pending], [
+                'title' => '订单已开通 ' . $order['order_no'],
+                'content' => $pending > 0 ? '仍有 ' . $pending . ' 个项目待处理，请到后台检查' : '所有项目已处理完成',
+                'url' => abs_url('/admin/order/' . $orderId),
+                'admin' => true,
+            ]);
+        } catch (\Throwable $e) {}
         if ($user) {
             Mailer::sendTemplate('order_paid', $user['email'], [
                 'name' => $user['name'] ?: $user['email'], 'order_no' => $order['order_no'],
                 'total' => money($order['total'], $order['currency']), 'url' => abs_url('/order/' . $orderId),
             ]);
         }
+    }
+
+    protected static function markItem(array $item, string $status): void
+    {
+        Db::table('order_item')->where('id', $item['id'])->update(['status' => $status]);
+        hook('order.item.' . $status, ['item_id' => (int)$item['id'], 'order_id' => (int)$item['order_id']]);
     }
 
     protected static function productType(int $productId): string
@@ -414,7 +529,8 @@ class Billing
             'server_id' => 0, 'domain' => $domain, 'username' => $username,
             'password' => encrypt_str($password), 'status' => 'pending',
             'module' => $product['module'] ?: 'manual', 'cycle' => $item['cycle'] ?: 'monthly',
-            'next_due' => next_due($item['cycle'] ?: 'monthly'), 'created_at' => now(), 'updated_at' => now(),
+            'next_due' => next_due($item['cycle'] ?: 'monthly'), 'auto_renew' => 1,
+            'created_at' => now(), 'updated_at' => now(),
         ]);
         if ((int)$product['stock'] > 0) {
             Db::table('product')->where('id', $product['id'])->whereRaw('stock > 0')->decrement('stock');
@@ -458,15 +574,29 @@ class Billing
     {
         $host = Db::table('host')->where('id', $hostId)->find();
         if (!$host) return false;
+        if ($host['status'] === 'terminated') return false;
         $months = cycle_months($cycle ?: $host['cycle']);
+        $months = max(1, $months);
+        $upstreamExpire = '';
+        if (($host['module'] ?: 'manual') !== 'manual') {
+            $res = Provision::renew($hostId, $months);
+            if (empty($res['ok'])) {
+                log_write('billing', '上游续费失败 host#' . $hostId . ': ' . ($res['error'] ?? '未知错误'));
+                hook('host.renew_failed', ['host_id' => $hostId, 'error' => $res['error'] ?? '']);
+                return false;
+            }
+            $upstreamExpire = (string)($res['expire_date'] ?? '');
+        }
         $base = max(time(), strtotime($host['next_due'] ?: 'now'));
-        $newDue = date('Y-m-d H:i:s', strtotime('+' . max(1, $months) . ' months', $base));
+        $newDue = $upstreamExpire !== '' ? date('Y-m-d H:i:s', strtotime($upstreamExpire))
+            : date('Y-m-d H:i:s', strtotime('+' . $months . ' months', $base));
         Db::table('host')->where('id', $hostId)->update([
-            'next_due' => $newDue, 'cycle' => $cycle ?: $host['cycle'], 'updated_at' => now(),
+            'next_due' => $newDue, 'cycle' => $cycle ?: $host['cycle'],
+            'auto_renew' => 1, 'updated_at' => now(),
         ]);
         if ($host['status'] === 'suspended') {
             $res = Provision::unsuspend($hostId);
-            if ($res['ok']) Db::table('host')->where('id', $hostId)->update(['status' => 'active']);
+            if (!empty($res['ok'])) Db::table('host')->where('id', $hostId)->update(['status' => 'active']);
         }
         hook('host.renewed', ['host_id' => $hostId, 'next_due' => $newDue]);
         return true;
@@ -494,14 +624,16 @@ class Billing
         if (!$host) return ['ok' => false, 'error' => '服务不存在'];
         $product = Db::table('product')->where('id', $newProductId)->where('status', 1)->find();
         if (!$product) return ['ok' => false, 'error' => '目标产品不可用'];
-        $oldPrice = product_price((int)$host['product_id'], $host['cycle']);
+        $user = Db::table('user')->where('id', $host['user_id'])->find();
+        $currency = strtoupper((string)($user['currency'] ?? base_currency())) ?: base_currency();
+        $oldPrice = product_price((int)$host['product_id'], $host['cycle'], $currency);
         $oldCycleDays = max(1, cycle_months($host['cycle']) * 30);
         $remainDays = max(0, (strtotime($host['next_due']) - time()) / 86400);
         $credit = round((float)$oldPrice['price'] * min(1, $remainDays / $oldCycleDays), 2);
-        $newPrice = product_price($newProductId, $newCycle);
+        $newPrice = product_price($newProductId, $newCycle, $currency);
         $payable = round(max(0, (float)$newPrice['price'] - $credit), 2);
         return ['ok' => true, 'credit' => $credit, 'new_price' => (float)$newPrice['price'],
-            'payable' => $payable, 'product' => $product];
+            'payable' => $payable, 'product' => $product, 'currency' => $currency];
     }
 
     /* ---------------------------- 续费账单生成 ---------------------------- */
@@ -513,17 +645,20 @@ class Billing
             ->whereRaw('next_due IS NOT NULL AND next_due <= ?', [$deadline])->limit(200)->select();
         foreach ($hosts as $host) {
             try {
+            if (isset($host['auto_renew']) && (int)$host['auto_renew'] === 0) continue;
             if (self::hasUnpaidRenewal('host_id', (int)$host['id'])) continue;
             $product = Db::table('product')->where('id', $host['product_id'])->find();
             if (!$product) continue;
-            $price = product_price((int)$host['product_id'], $host['cycle']);
+            $user = Db::table('user')->where('id', $host['user_id'])->find();
+            $currency = strtoupper((string)($user['currency'] ?? base_currency())) ?: base_currency();
+            $price = product_price((int)$host['product_id'], $host['cycle'], $currency);
             if ($price['price'] <= 0) continue;
             self::createRenewalOrder($host['user_id'], [
                 'product_id' => $host['product_id'], 'type' => 'renewal', 'domain' => $host['domain'],
                 'qty' => 1, 'cycle' => $host['cycle'], 'unit_price' => $price['price'],
                 'setup_fee' => 0, 'amount' => $price['price'], 'host_id' => $host['id'], 'domain_id' => 0,
                 'name' => $product['name'] . ' 续费',
-            ], $host['currency'] ?? 'CNY');
+            ], $currency);
             $created++;
             } catch (\Throwable $e) {
                 log_write('billing', '生成主机续费账单失败 #' . $host['id'] . ': ' . $e->getMessage());
@@ -536,13 +671,16 @@ class Billing
             try {
             if (self::hasUnpaidRenewal('domain_id', (int)$domain['id'])) continue;
             $tld = Db::table('domain_tld')->where('tld', $domain['tld'])->find();
-            $price = (float)($tld['renew_price'] ?? $domain['price']);
+            $user = Db::table('user')->where('id', $domain['user_id'])->find();
+            $currency = strtoupper((string)($user['currency'] ?? base_currency())) ?: base_currency();
+            $raw = (float)($tld['renew_price'] ?? $domain['price']);
+            $price = convert_currency($raw, (string)($tld['currency'] ?? base_currency()), $currency);
             if ($price <= 0) continue;
             self::createRenewalOrder($domain['user_id'], [
                 'product_id' => 0, 'type' => 'renewal', 'domain' => $domain['domain'], 'qty' => 1,
                 'cycle' => 'annual', 'unit_price' => $price, 'setup_fee' => 0, 'amount' => $price,
                 'host_id' => 0, 'domain_id' => $domain['id'], 'name' => '域名续费 ' . $domain['domain'],
-            ], $domain['currency'] ?? 'CNY');
+            ], $currency);
             $created++;
             } catch (\Throwable $e) {
                 log_write('billing', '生成域名续费账单失败 #' . $domain['id'] . ': ' . $e->getMessage());
@@ -575,7 +713,7 @@ class Billing
             'order_id' => $orderId, 'product_id' => $item['product_id'], 'domain' => $item['domain'],
             'type' => 'renewal', 'qty' => $item['qty'], 'cycle' => $item['cycle'],
             'unit_price' => $item['unit_price'], 'setup_fee' => 0, 'options' => '[]', 'amount' => $item['amount'],
-            'host_id' => $item['host_id'], 'domain_id' => $item['domain_id'],
+            'status' => 'pending', 'host_id' => $item['host_id'], 'domain_id' => $item['domain_id'],
         ]);
         self::createInvoice($userId, [['description' => $item['name'], 'amount' => $item['amount'], 'qty' => 1]], [
             'order_id' => $orderId, 'note' => '自动续费账单 ' . $orderNo, 'send_mail' => true,
@@ -592,26 +730,31 @@ class Billing
             if (!$domain) return ['ok' => false, 'error' => '域名不存在'];
             if (self::hasUnpaidRenewal('domain_id', $id)) return ['ok' => false, 'error' => '已有待支付的续费账单'];
             $tld = Db::table('domain_tld')->where('tld', $domain['tld'])->find();
-            $price = (float)($tld['renew_price'] ?? $domain['price']);
+            $user = Db::table('user')->where('id', $domain['user_id'])->find();
+            $currency = strtoupper((string)($user['currency'] ?? base_currency())) ?: base_currency();
+            $raw = (float)($tld['renew_price'] ?? $domain['price']);
+            $price = convert_currency($raw, (string)($tld['currency'] ?? base_currency()), $currency);
             $orderId = self::createRenewalOrder($domain['user_id'], [
                 'product_id' => 0, 'type' => 'renewal', 'domain' => $domain['domain'], 'qty' => $years,
                 'cycle' => 'annual', 'unit_price' => $price, 'setup_fee' => 0,
                 'amount' => round($price * $years, 2), 'host_id' => 0, 'domain_id' => $id,
                 'name' => '域名续费 ' . $domain['domain'] . ' (' . $years . ' 年)',
-            ], $domain['currency'] ?? 'CNY');
+            ], $currency);
         } else {
             $host = Db::table('host')->where('id', $id)->find();
             if (!$host) return ['ok' => false, 'error' => '服务不存在'];
             if (self::hasUnpaidRenewal('host_id', $id)) return ['ok' => false, 'error' => '已有待支付的续费账单'];
             $product = Db::table('product')->where('id', $host['product_id'])->find();
             if (!$product) return ['ok' => false, 'error' => '产品不存在'];
-            $price = product_price((int)$host['product_id'], $host['cycle']);
+            $user = Db::table('user')->where('id', $host['user_id'])->find();
+            $currency = strtoupper((string)($user['currency'] ?? base_currency())) ?: base_currency();
+            $price = product_price((int)$host['product_id'], $host['cycle'], $currency);
             $orderId = self::createRenewalOrder($host['user_id'], [
                 'product_id' => $host['product_id'], 'type' => 'renewal', 'domain' => $host['domain'], 'qty' => 1,
                 'cycle' => $host['cycle'], 'unit_price' => $price['price'], 'setup_fee' => 0,
                 'amount' => $price['price'], 'host_id' => $id, 'domain_id' => 0,
                 'name' => $product['name'] . ' 续费',
-            ], $host['currency'] ?? 'CNY');
+            ], $currency);
         }
         $invoice = Db::table('invoice')->where('order_id', $orderId)->find();
         return ['ok' => true, 'order_id' => $orderId, 'invoice_id' => (int)($invoice['id'] ?? 0)];
@@ -628,10 +771,12 @@ class Billing
             return ['ok' => true, 'free' => true, 'invoice_id' => 0];
         }
         $orderNo = order_no();
+        $user = Db::table('user')->where('id', $host['user_id'])->find();
+        $currency = strtoupper((string)($user['currency'] ?? base_currency())) ?: base_currency();
         $orderId = Db::table('order')->insert([
             'order_no' => $orderNo, 'user_id' => $host['user_id'], 'status' => 'pending',
             'total' => $quote['payable'], 'discount' => 0, 'tax' => 0, 'credit' => 0,
-            'paid_amount' => 0, 'currency' => $host['currency'] ?? 'CNY', 'coupon_id' => 0,
+            'paid_amount' => 0, 'currency' => $currency, 'coupon_id' => 0,
             'note' => '服务升级 #' . $hostId, 'ip' => client_ip(), 'created_at' => now(),
         ]);
         Db::table('order_item')->insert([
@@ -639,7 +784,7 @@ class Billing
             'type' => 'upgrade', 'qty' => 1, 'cycle' => $cycle,
             'unit_price' => $quote['new_price'], 'setup_fee' => 0,
             'options' => json_encode(['credit' => $quote['credit']], JSON_UNESCAPED_UNICODE),
-            'amount' => $quote['payable'], 'host_id' => $hostId, 'domain_id' => 0,
+            'amount' => $quote['payable'], 'status' => 'pending', 'host_id' => $hostId, 'domain_id' => 0,
         ]);
         $invoice = self::createInvoice($host['user_id'], [[
             'description' => '服务升级：' . $quote['product']['name'] . ' (' . cycle_text($cycle) . ')',
@@ -697,11 +842,14 @@ class Billing
     public static function addBalance(int $userId, float $amount, string $remark = '', string $gateway = 'manual'): bool
     {
         if (abs($amount) < 0.001) return false;
+        $user = Db::table('user')->where('id', $userId)->find();
+        if (!$user) return false;
         Db::table('user')->where('id', $userId)->increment('balance', $amount);
         Db::table('transaction')->insert([
             'user_id' => $userId, 'invoice_id' => 0, 'gateway' => $gateway,
             'trade_no' => 'B' . date('YmdHis') . random_int(1000, 9999), 'amount' => $amount,
-            'fee' => 0, 'currency' => 'CNY', 'status' => 'success', 'remark' => $remark, 'created_at' => now(),
+            'fee' => 0, 'currency' => strtoupper((string)($user['currency'] ?? base_currency())) ?: base_currency(),
+            'status' => 'success', 'remark' => $remark, 'created_at' => now(),
         ]);
         hook('balance.changed', ['user_id' => $userId, 'amount' => $amount, 'remark' => $remark]);
         return true;
@@ -714,10 +862,12 @@ class Billing
         $amount = round(min($amount, (float)$invoice['paid']), 2);
         if ($amount <= 0) return ['ok' => false, 'error' => '无可退款金额'];
         Db::transaction(function () use ($invoice, $amount, $reason) {
-            $refunded = (float)$invoice['paid'] - $amount;
+            $remaining = round((float)$invoice['paid'] - $amount, 2);
+            $full = $remaining <= 0.001;
             Db::table('invoice')->where('id', $invoice['id'])->update([
-                'status' => $refunded <= 0.001 ? 'refunded' : $invoice['status'],
-                'paid' => max(0, $refunded),
+                'status' => $full ? 'refunded' : $invoice['status'],
+                'paid' => max(0, $remaining),
+                'paid_at' => $full ? null : $invoice['paid_at'],
             ]);
             Db::table('transaction')->insert([
                 'user_id' => $invoice['user_id'], 'invoice_id' => $invoice['id'], 'gateway' => 'refund',

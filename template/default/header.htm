@@ -6,12 +6,15 @@
 <title>{if !empty($title)}{$title} - {/if}{$siteName}</title>
 <meta name="description" content="{$siteName} - {cfg('site_slogan','云计算与域名服务')}">
 <link rel="stylesheet" href="{asset('css/style.css')}">
+{:plugin_assets('front', 'css')}
+{if cfg('custom_css')}<style>{:cfg('custom_css')}</style>{/if}
 </head>
 <body>
+{if cfg('front_notice')}<div class="front-notice">{:cfg('front_notice')}</div>{/if}
 <header class="site-header">
   <div class="container">
     <a class="logo" href="{url('/')}">
-      <span class="logo-mark">i</span>
+      {if cfg('site_logo')}<img src="{:cfg('site_logo')}" alt="{$siteName}" style="height:32px;width:auto;border-radius:8px">{else}<span class="logo-mark">i</span>{/if}
       <span>{$siteName}</span>
     </a>
     <nav class="nav">

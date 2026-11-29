@@ -30,8 +30,32 @@ class Domain extends Front
         if ($keyword === '') return $this->redirect(url('/domains'));
         $tlds = array_values(array_filter(array_map('strval', (array)$this->request->param('tlds', []))));
         $result = DomainService::search($keyword, $tlds);
+        $result = $this->localize($result);
         if ($this->request->isAjax()) return $this->json($result);
         return $this->renderPortal($keyword, $result);
+    }
+
+    /** 把以基准货币返回的报价转换为当前展示货币 */
+    protected function localize(array $result): array
+    {
+        if (empty($result['ok'])) return $result;
+        $to = display_currency();
+        $base = base_currency();
+        if ($to === $base) return $result;
+        foreach ((array)($result['items'] ?? []) as &$item) {
+            foreach (['price', 'renew_price', 'transfer_price'] as $k) {
+                if (isset($item[$k])) $item[$k] = convert_currency((float)$item[$k], $base, $to);
+            }
+            $item['currency'] = $to;
+            foreach ((array)($item['offers'] ?? []) as &$offer) {
+                if (isset($offer['price'])) $offer['price'] = convert_currency((float)$offer['price'], $base, $to);
+                if (isset($offer['cost_base'])) $offer['cost_base'] = convert_currency((float)$offer['cost_base'], $base, $to);
+                $offer['currency'] = $to;
+            }
+            unset($offer);
+        }
+        unset($item);
+        return $result;
     }
 
     /** 加入购物车（注册） */

@@ -79,6 +79,29 @@ class Log extends Base
                     ['field' => 'created_at', 'label' => '时间', 'type' => 'date'],
                 ],
             ],
+            'notification' => [
+                'title' => '通知日志', 'table' => 'notification_log', 'search' => ['channel', 'event', 'target'],
+                'columns' => [
+                    ['field' => 'id', 'label' => 'ID', 'width' => '60px'],
+                    ['field' => 'channel', 'label' => '渠道'],
+                    ['field' => 'event', 'label' => '事件'],
+                    ['field' => 'target', 'label' => '接收方'],
+                    ['field' => 'status', 'label' => '状态', 'type' => 'status'],
+                    ['field' => 'message', 'label' => '信息', 'type' => 'excerpt'],
+                    ['field' => 'created_at', 'label' => '时间', 'type' => 'date'],
+                ],
+            ],
+            'supplier' => [
+                'title' => '货源日志', 'table' => 'supplier_log', 'search' => ['action', 'message', 'status'],
+                'columns' => [
+                    ['field' => 'id', 'label' => 'ID', 'width' => '60px'],
+                    ['field' => 'supplier_id', 'label' => '货源'],
+                    ['field' => 'action', 'label' => '动作'],
+                    ['field' => 'status', 'label' => '状态', 'type' => 'status'],
+                    ['field' => 'message', 'label' => '信息', 'type' => 'excerpt'],
+                    ['field' => 'created_at', 'label' => '时间', 'type' => 'date'],
+                ],
+            ],
         ];
         if (!isset($types[$type])) $type = 'admin';
         $cfg = $types[$type];
@@ -92,6 +115,12 @@ class Log extends Base
                 $binds[] = '%' . $keyword . '%';
             }
             $q->whereRaw('(' . implode(' OR ', $parts) . ')', $binds);
+        }
+        if ($this->wantsExport()) {
+            $rows = $q->order('id', 'desc')->limit(5000)->select();
+            $headers = [];
+            foreach ($cfg['columns'] as $col) $headers[$col['field']] = $col['label'];
+            return $this->exportCsv('logs-' . $type . '-' . date('Ymd') . '.csv', $headers, $rows);
         }
         $pagination = $q->order('id', 'desc')->paginate(30, $this->pageNo());
         return $this->view('table', [

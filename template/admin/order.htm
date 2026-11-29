@@ -64,6 +64,14 @@
     {if $order.note}
     <div class="card mt-2"><div class="card-title"><h3>客户备注</h3></div><p class="small muted" style="margin:0">{$order.note}</p></div>
     {/if}
+    <div class="card mt-2">
+      <div class="card-title"><h3>自定义字段</h3></div>
+      <form method="post" action="{admin_url('/order/' . $order.id . '/custom')}">
+        {csrf}
+        {:custom_fields_html('order', $order.id, 'admin')}
+        <button class="btn btn-sm btn-primary" type="submit">保存自定义字段</button>
+      </form>
+    </div>
   </div>
 </div>
 {include footer}

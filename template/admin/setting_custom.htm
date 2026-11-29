@@ -1,0 +1,43 @@
+{include header}
+<div class="adm-head">
+  <div><h1>自定义配置</h1><p>添加任意配置项，在模板中用 <code>&#123;cfg('custom_xxx')&#125;</code> 读取；也可以给插件复用。</p></div>
+  <a class="btn" href="{admin_url('/settings')}">返回设置</a>
+</div>
+
+<div class="grid-2" style="grid-template-columns:1.4fr 1fr;align-items:start">
+  <div class="card" style="padding:0;overflow:hidden">
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>键</th><th>值</th><th>说明</th><th class="actions">操作</th></tr></thead>
+        <tbody>
+          {loop $items as $item}
+          <tr>
+            <td class="mono small">{$item.key}</td>
+            <td>{$item.value}</td>
+            <td class="small muted">{$item.description}</td>
+            <td class="actions">
+              <form method="post" action="{admin_url('/settings/custom')}" data-confirm="确定删除该配置项？">
+                {csrf}<input type="hidden" name="action" value="delete"><input type="hidden" name="key" value="{$item.key}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </td>
+          </tr>
+          {/loop}
+          {if !$items}<tr><td colspan="4" class="empty">还没有自定义配置项</td></tr>{/if}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-title"><h3>添加 / 更新配置</h3></div>
+    <form method="post" action="{admin_url('/settings/custom')}">
+      {csrf}
+      <div class="form-row"><label>配置键</label><input type="text" name="key" placeholder="custom_xxx" required pattern="custom_[a-zA-Z0-9_\-]+"></div>
+      <div class="form-row"><label>值</label><textarea name="value" rows="4"></textarea></div>
+      <div class="form-row"><label>说明</label><input type="text" name="description" placeholder="给未来的自己或同事看"></div>
+      <button class="btn btn-primary" type="submit">保存配置</button>
+    </form>
+    <div class="form-help mt-2">示例：custom_phone、custom_banner、custom_wechat。模板中写 <code>&#123;cfg('custom_phone')&#125;</code>。</div>
+  </div>
+</div>
+{include footer}

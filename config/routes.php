@@ -34,6 +34,10 @@ use app\controller\admin\Setting;
 use app\controller\admin\Report;
 use app\controller\admin\Log;
 use app\controller\admin\Cron as AdminCron;
+use app\controller\admin\SupplierController;
+use app\controller\admin\Role;
+use app\controller\admin\Extension;
+use app\controller\admin\TwoFactor;
 
 /* ------------------------------- 前台 ------------------------------- */
 Router::get('/', [Home::class, 'index']);
@@ -69,6 +73,8 @@ Router::any('/checkout', [Cart::class, 'checkout'], ['auth' => 'user']);
 Router::any('/login', [Auth::class, 'login']);
 Router::any('/register', [Auth::class, 'register']);
 Router::get('/logout', [Auth::class, 'logout']);
+Router::any('/2fa', [Auth::class, 'twoFactor']);
+Router::any('/user/2fa', [Auth::class, 'twoFactorSetup'], ['auth' => 'user']);
 Router::any('/forgot', [Auth::class, 'forgot']);
 Router::any('/reset/{token}', [Auth::class, 'reset']);
 Router::get('/verify/{token}', [Auth::class, 'verify']);
@@ -93,6 +99,7 @@ Router::get('/user/service/{id}', [User::class, 'service'], ['auth' => 'user']);
 Router::post('/user/service/{id}/action', [User::class, 'serviceAction'], ['auth' => 'user']);
 Router::post('/user/service/{id}/password', [User::class, 'servicePassword'], ['auth' => 'user']);
 Router::post('/user/service/{id}/renew', [User::class, 'serviceRenew'], ['auth' => 'user']);
+Router::post('/user/service/{id}/cancel', [User::class, 'serviceCancel'], ['auth' => 'user']);
 Router::any('/user/service/{id}/upgrade', [User::class, 'upgrade'], ['auth' => 'user']);
 Router::get('/user/domains', [User::class, 'domains'], ['auth' => 'user']);
 Router::get('/user/domain/{id}', [User::class, 'domain'], ['auth' => 'user']);
@@ -102,6 +109,7 @@ Router::post('/user/domain/{id}/privacy', [User::class, 'domainPrivacy'], ['auth
 Router::post('/user/domain/{id}/epp', [User::class, 'domainEpp'], ['auth' => 'user']);
 Router::post('/user/domain/{id}/renew', [User::class, 'domainRenew'], ['auth' => 'user']);
 Router::post('/user/domain/{id}/sync', [User::class, 'domainSync'], ['auth' => 'user']);
+Router::any('/user/domain/{id}/dns', [User::class, 'domainDns'], ['auth' => 'user']);
 Router::get('/user/tickets', [User::class, 'tickets'], ['auth' => 'user']);
 Router::any('/user/ticket/new', [User::class, 'ticketNew'], ['auth' => 'user']);
 Router::get('/user/ticket/{id}', [User::class, 'ticket'], ['auth' => 'user']);
@@ -120,6 +128,8 @@ Router::post('/user/address/delete', [User::class, 'addressDelete'], ['auth' => 
 /* ------------------------------- 后台 ------------------------------- */
 Router::any('/admin/login', [Login::class, 'index']);
 Router::get('/admin/logout', [Login::class, 'logout']);
+Router::any('/admin/2fa', [TwoFactor::class, 'index']);
+Router::any('/admin/2fa/setup', [TwoFactor::class, 'setup']);
 
 Router::group('/admin', function () {
     Router::get('/', [Dashboard::class, 'index']);
@@ -145,6 +155,7 @@ Router::group('/admin', function () {
     Router::get('/order/{id}', [AdminOrder::class, 'detail']);
     Router::post('/order/{id}/status', [AdminOrder::class, 'status']);
     Router::post('/order/{id}/activate', [AdminOrder::class, 'activate']);
+    Router::post('/order/{id}/custom', [AdminOrder::class, 'custom']);
 
     Router::get('/invoices', [AdminInvoice::class, 'index']);
     Router::any('/invoice/create', [AdminInvoice::class, 'create']);
@@ -154,6 +165,7 @@ Router::group('/admin', function () {
     Router::post('/invoice/{id}/refund', [AdminInvoice::class, 'refund']);
     Router::post('/invoice/{id}/cancel', [AdminInvoice::class, 'cancel']);
     Router::post('/invoice/{id}/send', [AdminInvoice::class, 'send']);
+    Router::post('/invoice/{id}/custom', [AdminInvoice::class, 'custom']);
 
     Router::get('/domains', [AdminDomain::class, 'index']);
     Router::any('/domain/create', [AdminDomain::class, 'create']);
@@ -171,10 +183,28 @@ Router::group('/admin', function () {
     Router::post('/server/{id}/test', [Server::class, 'test']);
     Router::post('/server/{id}/delete', [Server::class, 'delete']);
 
+    Router::get('/suppliers', [SupplierController::class, 'index']);
+    Router::any('/supplier/create', [SupplierController::class, 'edit']);
+    Router::any('/supplier/{id}/edit', [SupplierController::class, 'edit']);
+    Router::get('/supplier/{id}', [SupplierController::class, 'detail']);
+    Router::get('/supplier/{id}/remote', [SupplierController::class, 'remote']);
+    Router::post('/supplier/{id}/pull', [SupplierController::class, 'pull']);
+    Router::post('/supplier/{id}/sync', [SupplierController::class, 'sync']);
+    Router::post('/supplier/{id}/test', [SupplierController::class, 'test']);
+    Router::post('/supplier/{id}/delete', [SupplierController::class, 'delete']);
+
+    Router::get('/roles', [Role::class, 'index']);
+    Router::any('/role/{id}/permissions', [Role::class, 'permissions']);
+    Router::post('/role/create', [Role::class, 'create']);
+    Router::post('/role/{id}/delete', [Role::class, 'delete']);
+
+    Router::any('/ext/{plugin}/{page}', [Extension::class, 'index']);
+
     Router::get('/tickets', [Ticket::class, 'index']);
     Router::get('/ticket/{id}', [Ticket::class, 'detail']);
     Router::post('/ticket/{id}/reply', [Ticket::class, 'reply']);
     Router::post('/ticket/{id}/status', [Ticket::class, 'status']);
+    Router::post('/ticket/{id}/custom', [Ticket::class, 'custom']);
 
     Router::get('/data/{entity}', [Data::class, 'index']);
     Router::any('/data/{entity}/create', [Data::class, 'create']);
@@ -182,10 +212,13 @@ Router::group('/admin', function () {
     Router::post('/data/{entity}/delete/{id}', [Data::class, 'delete']);
 
     Router::get('/plugins', [PluginController::class, 'index']);
+    Router::post('/plugin/install', [PluginController::class, 'install']);
     Router::any('/plugin/{type}/{name}', [PluginController::class, 'config']);
     Router::post('/plugin/{type}/{name}/toggle', [PluginController::class, 'toggle']);
     Router::post('/plugin/{type}/{name}/test', [PluginController::class, 'test']);
     Router::post('/plugin/{type}/{name}/sync', [PluginController::class, 'sync']);
+    Router::post('/plugin/{type}/{name}/action', [PluginController::class, 'action']);
+    Router::post('/plugin/{type}/{name}/delete', [PluginController::class, 'delete']);
 
     Router::get('/templates', [Template::class, 'index']);
     Router::get('/template/edit', [Template::class, 'edit']);
@@ -196,6 +229,7 @@ Router::group('/admin', function () {
 
     Router::get('/settings', [Setting::class, 'index']);
     Router::post('/settings', [Setting::class, 'index']);
+    Router::any('/settings/custom', [Setting::class, 'custom']);
     Router::get('/settings/{tab}', [Setting::class, 'index']);
 
     Router::get('/reports', [Report::class, 'index']);

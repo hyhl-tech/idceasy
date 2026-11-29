@@ -104,6 +104,14 @@
       {if !$orders}<p class="small muted" style="margin:0">无关联订单。</p>{/if}
     </div>
     <div class="card mt-2">
+      <div class="card-title"><h3>自定义字段</h3></div>
+      <form method="post" action="{admin_url('/domain/' . $domain.id . '/action')}">
+        {csrf}<input type="hidden" name="action" value="custom">
+        {:custom_fields_html('domain', $domain.id, 'admin')}
+        <button class="btn btn-sm btn-primary" type="submit">保存自定义字段</button>
+      </form>
+    </div>
+    <div class="card mt-2">
       <div class="card-title"><h3>危险操作</h3></div>
       <form method="post" action="{admin_url('/domain/' . $domain.id . '/action')}" data-confirm="确定删除本地域名记录？">
         {csrf}<input type="hidden" name="action" value="delete">

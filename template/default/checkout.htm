@@ -27,6 +27,7 @@
               <span class="k">余额</span><span class="v">{money($user.balance)}</span>
             </div>
             <div class="mt-3">
+              {:custom_fields_html('client', $user.id, 'client')}
               <label>订单备注（可选）</label>
               <textarea name="note" rows="3" placeholder="例如：请在工作日开通 / 需要额外备案协助"></textarea>
             </div>

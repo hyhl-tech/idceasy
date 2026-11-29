@@ -22,6 +22,21 @@ class Ticket extends Base
         }
         $status = (string)$this->request->param('status', '');
         if ($status !== '') $q->where('status', $status);
+        if ($this->wantsExport()) {
+            $rows = $q->limit(5000)->select();
+            return $this->exportCsv('tickets-' . date('Ymd') . '.csv', [
+                'id' => '#', 'subject' => '主题', 'user' => '客户', 'dept' => '部门',
+                'status' => '状态', 'priority' => '优先级', 'last_reply_at' => '最后回复', 'created_at' => '创建',
+            ], $rows, function ($r) {
+                $user = Db::table('user')->where('id', $r['user_id'])->find();
+                $dept = Db::table('ticket_dept')->where('id', $r['dept_id'])->find();
+                return [
+                    'id' => $r['id'], 'subject' => $r['subject'], 'user' => $user['email'] ?? $r['user_id'],
+                    'dept' => $dept['name'] ?? '', 'status' => status_text($r['status']),
+                    'priority' => status_text($r['priority']), 'last_reply_at' => $r['last_reply_at'], 'created_at' => $r['created_at'],
+                ];
+            });
+        }
         $pagination = $q->order('last_reply_at', 'desc')->paginate(20, $this->pageNo());
         foreach ($pagination['data'] as &$row) {
             $row['user'] = Db::table('user')->where('id', $row['user_id'])->find();
@@ -75,24 +90,30 @@ class Ticket extends Base
         $message = trim((string)$this->request->param('message'));
         if ($message === '') return $this->error('请输入回复内容');
         $admin = current_admin();
+        $internal = $this->request->bool('internal') ? 1 : 0;
+        $upload = \app\service\Upload::ticket($this->request->file('attachment'));
+        if (empty($upload['ok'])) return $this->error($upload['error'] ?? '附件上传失败');
         Db::table('ticket_reply')->insert([
             'ticket_id' => $id, 'user_id' => 0, 'admin_id' => (int)$admin['id'],
-            'message' => $message, 'created_at' => now(),
+            'message' => $message, 'attachment' => (string)($upload['path'] ?? ''), 'is_internal' => $internal,
+            'created_at' => now(),
         ]);
         $status = (string)$this->request->param('status', 'answered');
         if (!in_array($status, ['answered', 'open', 'closed'], true)) $status = 'answered';
-        Db::table('ticket')->where('id', $id)->update(['status' => $status, 'last_reply_at' => now()]);
+        Db::table('ticket')->where('id', $id)->update([
+            'status' => $internal ? $ticket['status'] : $status, 'last_reply_at' => now(),
+        ]);
         $user = Db::table('user')->where('id', $ticket['user_id'])->find();
-        if ($user) {
+        if ($user && !$internal) {
             Mailer::sendTemplate('ticket_reply', $user['email'], [
                 'name' => $user['name'] ?: $user['email'], 'ticket_id' => $id,
                 'subject' => $ticket['subject'], 'message' => nl2br(e($message)),
                 'url' => abs_url('/user/ticket/' . $id),
             ], false);
         }
-        $this->logAction('回复工单', ['ticket_id' => $id]);
-        hook('ticket.replied', ['ticket_id' => $id, 'admin_id' => (int)$admin['id']]);
-        return $this->success('回复已发送');
+        $this->logAction('回复工单', ['ticket_id' => $id, 'internal' => $internal]);
+        hook('ticket.replied', ['ticket_id' => $id, 'admin_id' => (int)$admin['id'], 'internal' => $internal]);
+        return $this->success($internal ? '内部备注已保存' : '回复已发送');
     }
 
     public function status(int $id): Response
@@ -106,5 +127,17 @@ class Ticket extends Base
         Db::table('ticket')->where('id', $id)->update($data);
         $this->logAction('工单状态', ['ticket_id' => $id, 'status' => $status, 'dept_id' => $deptId]);
         return $this->success('工单已更新');
+    }
+
+    public function custom(int $id): Response
+    {
+        if (!$this->request->isPost()) return $this->redirect(admin_url('/ticket/' . $id));
+        try {
+            \app\service\CustomFields::save('ticket', $id, (array)$this->request->param('cf', []));
+            $this->logAction('工单自定义字段', ['ticket_id' => $id]);
+            return $this->success('自定义字段已保存');
+        } catch (\Throwable $e) {
+            return $this->error($e->getMessage());
+        }
     }
 }

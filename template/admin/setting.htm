@@ -1,5 +1,5 @@
 {include header}
-<div class="adm-head"><div><h1>系统设置</h1><p>修改后即时生效，部分设置需要重新登录或清除缓存。</p></div></div>
+<div class="adm-head"><div><h1>系统设置</h1><p>修改后即时生效，部分设置需要重新登录或清除缓存。</p></div><a class="btn" href="{admin_url('/settings/custom')}">自定义配置项</a></div>
 
 <div class="tabs">
   {loop $tabs as $key => $t}
@@ -23,6 +23,8 @@
         </select>
         {elseif $field.type == 'textarea'}
         <textarea name="{$field.name}" rows="3">{arr_get($values, $field.name)}</textarea>
+        {elseif $field.type == 'code'}
+        <textarea class="code-input" name="{$field.name}" rows="{$field.rows ?? 6}">{arr_get($values, $field.name)}</textarea>
         {elseif $field.type == 'password'}
         <input type="password" name="{$field.name}" placeholder="已保存，留空不修改" autocomplete="new-password">
         {elseif $field.type == 'checkbox'}
@@ -77,6 +79,8 @@
 
     <div class="card {if $tab != 'mail' && $tab != 'api'}mt-0{else}mt-2{/if}">
       <div class="card-title"><h3>管理员账户</h3></div>
+      <p class="small muted">两步验证由 TOTP 提供，支持 Google Authenticator、Microsoft Authenticator、1Password 等。</p>
+      <a class="btn btn-sm" href="{admin_url('/2fa/setup')}">管理两步验证</a>
       <form method="post" action="{admin_url('/settings', ['tab' => 'account'])}">
         {csrf}<input type="hidden" name="action" value="admin_password">
         <div class="form-row"><label>当前密码</label><input type="password" name="old_password" required autocomplete="current-password"></div>

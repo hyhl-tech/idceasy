@@ -28,7 +28,10 @@ class App
         }
         date_default_timezone_set(Config::get('app.timezone', 'Asia/Shanghai'));
         if (PHP_SAPI !== 'cli' && session_status() !== PHP_SESSION_ACTIVE) Session::start();
-        if (self::$installed) Plugin::boot();
+        if (self::$installed) {
+            Plugin::boot();
+            Plugin::hook('app.boot', ['time' => date('Y-m-d H:i:s')]);
+        }
     }
 
     public static function run(): void
@@ -49,6 +52,13 @@ class App
         header('X-Frame-Options: SAMEORIGIN');
         header('Referrer-Policy: strict-origin-when-cross-origin');
 
+        if (PHP_SAPI !== 'cli' && (string)cfg('force_https', '0') === '1'
+            && empty($_SERVER['HTTPS']) && ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') !== 'https') {
+            $target = 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . ($_SERVER['REQUEST_URI'] ?? '/');
+            Response::redirect($target, 301)->send();
+            return;
+        }
+
         if ((string)cfg('maintenance', '0') === '1'
             && !str_starts_with($path, '/admin')
             && !str_starts_with($path, '/api')
@@ -64,6 +74,7 @@ class App
         }
 
         require BASE_PATH . '/config/routes.php';
+        Plugin::registerRoutes();
 
         try {
             $route = Router::match($request->method(), $path);

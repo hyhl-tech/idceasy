@@ -82,7 +82,7 @@ class User extends Front
         $host = Db::table('host')->where(['id' => $id, 'user_id' => $user['id']])->find();
         if (!$host) return $this->error('服务不存在');
         $password = (string)$this->request->param('password');
-        if (strlen($password) < 8) return $this->error('密码至少 8 位');
+        if (strlen($password) < password_min_length()) return $this->error('密码至少 ' . password_min_length() . ' 位');
         $res = Provision::changePassword($id, $password);
         return $res['ok'] ? $this->success('密码已修改') : $this->error($res['error']);
     }
@@ -95,6 +95,22 @@ class User extends Front
         $res = Billing::createServiceRenewal('host', $id);
         if (!$res['ok']) return $this->error($res['error']);
         return $this->redirect(url('/invoice/' . $res['invoice_id'] . '/pay'));
+    }
+
+    public function serviceCancel(int $id): Response
+    {
+        $user = $this->user();
+        $host = Db::table('host')->where(['id' => $id, 'user_id' => $user['id']])->find();
+        if (!$host) return $this->error('服务不存在');
+        if ($host['status'] === 'terminated') return $this->error('服务已终止');
+        $reason = trim((string)$this->request->param('reason', '客户申请取消'));
+        $cancelAt = ($host['next_due'] && strtotime($host['next_due']) > time()) ? $host['next_due'] : now();
+        Db::table('host')->where('id', $id)->update([
+            'cancel_at' => $cancelAt, 'cancel_reason' => mb_substr($reason, 0, 250),
+            'auto_renew' => 0, 'updated_at' => now(),
+        ]);
+        hook('host.cancel_requested', ['host_id' => $id, 'reason' => $reason, 'cancel_at' => $cancelAt]);
+        return $this->success('已提交取消申请，将于 ' . date('Y-m-d', strtotime($cancelAt)) . ' 执行；如需撤销请联系客服');
     }
 
     public function upgrade(int $id): Response
@@ -198,6 +214,37 @@ class User extends Front
         return $res['ok'] ? $this->success('已同步注册商状态') : $this->error($res['error']);
     }
 
+    public function domainDns(int $id): Response
+    {
+        $user = $this->user();
+        $domain = Db::table('domain')->where(['id' => $id, 'user_id' => $user['id']])->find();
+        if (!$domain) return $this->notFound('域名不存在');
+        $error = '';
+        if ($this->request->isPost()) {
+            $types = (array)$this->request->param('type', []);
+            $names = (array)$this->request->param('name', []);
+            $values = (array)$this->request->param('value', []);
+            $ttls = (array)$this->request->param('ttl', []);
+            $priorities = (array)$this->request->param('priority', []);
+            $records = [];
+            foreach ($types as $i => $type) {
+                $records[] = [
+                    'type' => (string)$type, 'name' => (string)($names[$i] ?? ''),
+                    'value' => (string)($values[$i] ?? ''), 'ttl' => (string)($ttls[$i] ?? 3600),
+                    'priority' => (string)($priorities[$i] ?? 0),
+                ];
+            }
+            $res = \app\service\DomainService::dnsSet($id, $records);
+            if (!empty($res['ok'])) return $this->success('DNS 记录已保存');
+            $error = (string)($res['error'] ?? '保存失败');
+        }
+        $result = \app\service\DomainService::dnsGet($id);
+        $records = !empty($result['ok']) ? (array)($result['records'] ?? []) : (json_decode((string)$domain['dns'], true) ?: []);
+        if (empty($result['ok']) && $error === '') $error = (string)($result['error'] ?? '当前注册商未提供 DNS 接口，已显示本地缓存记录');
+        while (count($records) < 6) $records[] = ['type' => 'A', 'name' => '', 'value' => '', 'ttl' => 3600, 'priority' => 0];
+        return $this->view('user/domain_dns', compact('domain', 'records', 'error'));
+    }
+
     public function tickets(): Response
     {
         $user = $this->user();
@@ -220,14 +267,21 @@ class User extends Front
             if ($subject === '' || $message === '') return $this->error('请填写主题与内容');
             $dept = Db::table('ticket_dept')->where('id', $deptId)->find();
             if (!$dept) return $this->error('部门不存在');
+            $upload = \app\service\Upload::ticket($this->request->file('attachment'));
+            if (empty($upload['ok'])) return $this->error($upload['error'] ?? '附件上传失败');
             $ticketId = Db::table('ticket')->insert([
                 'user_id' => $user['id'], 'dept_id' => $deptId, 'subject' => mb_substr($subject, 0, 200),
                 'status' => 'open', 'priority' => 'normal', 'last_reply_at' => now(), 'created_at' => now(),
             ]);
             Db::table('ticket_reply')->insert([
                 'ticket_id' => $ticketId, 'user_id' => $user['id'], 'admin_id' => 0,
-                'message' => $message, 'created_at' => now(),
+                'message' => $message, 'attachment' => (string)($upload['path'] ?? ''), 'created_at' => now(),
             ]);
+            try {
+                \app\service\CustomFields::save('ticket', $ticketId, (array)$this->request->param('cf', []));
+            } catch (\Throwable $e) {
+                log_write('ticket', '工单自定义字段保存失败 #' . $ticketId . ': ' . $e->getMessage());
+            }
             if ($dept['email']) {
                 Mailer::sendTemplate('ticket_reply', $dept['email'], [
                     'name' => '客服', 'ticket_id' => $ticketId, 'subject' => $subject,
@@ -235,6 +289,15 @@ class User extends Front
                 ]);
             }
             hook('ticket.created', ['ticket_id' => $ticketId, 'user_id' => $user['id']]);
+            try {
+                notify_event('ticket.created', ['ticket_id' => $ticketId, 'user_id' => $user['id']], [
+                    'title' => '新工单 #' . $ticketId . ' ' . $subject,
+                    'content' => mb_substr($message, 0, 300),
+                    'url' => abs_url('/admin/ticket/' . $ticketId),
+                    'admin' => true,
+                    'user' => $user,
+                ]);
+            } catch (\Throwable $e) {}
             return $this->success('工单已提交', url('/user/ticket/' . $ticketId));
         }
         return $this->view('user/ticket_new', compact('depts'));
@@ -245,7 +308,7 @@ class User extends Front
         $user = $this->user();
         $ticket = Db::table('ticket')->where(['id' => $id, 'user_id' => $user['id']])->find();
         if (!$ticket) return $this->notFound('工单不存在');
-        $replies = Db::table('ticket_reply')->where('ticket_id', $id)->order('id')->select();
+        $replies = Db::table('ticket_reply')->where('ticket_id', $id)->where('is_internal', 0)->order('id')->select();
         $dept = Db::table('ticket_dept')->where('id', $ticket['dept_id'])->find();
         return $this->view('user/ticket', compact('ticket', 'replies', 'dept'));
     }
@@ -258,9 +321,11 @@ class User extends Front
         if ($ticket['status'] === 'closed') return $this->error('工单已关闭');
         $message = trim((string)$this->request->param('message'));
         if ($message === '') return $this->error('请输入回复内容');
+        $upload = \app\service\Upload::ticket($this->request->file('attachment'));
+        if (empty($upload['ok'])) return $this->error($upload['error'] ?? '附件上传失败');
         Db::table('ticket_reply')->insert([
             'ticket_id' => $id, 'user_id' => $user['id'], 'admin_id' => 0,
-            'message' => $message, 'created_at' => now(),
+            'message' => $message, 'attachment' => (string)($upload['path'] ?? ''), 'created_at' => now(),
         ]);
         Db::table('ticket')->where('id', $id)->update(['status' => 'customer_reply', 'last_reply_at' => now()]);
         hook('ticket.replied', ['ticket_id' => $id]);
@@ -294,6 +359,11 @@ class User extends Front
                 'updated_at' => now(),
             ];
             Db::table('user')->where('id', $user['id'])->update($data);
+            try {
+                \app\service\CustomFields::save('client', (int)$user['id'], (array)$this->request->param('cf', []));
+            } catch (\Throwable $e) {
+                return $this->error('资料已保存，但自定义字段未通过：' . $e->getMessage());
+            }
             return $this->success('资料已保存');
         }
         $currencies = Db::table('currency')->select();
@@ -307,7 +377,7 @@ class User extends Front
             $current = (string)$this->request->param('current');
             $new = (string)$this->request->param('password');
             if (!password_verify($current, $user['password'])) return $this->error('当前密码错误');
-            if (strlen($new) < 8) return $this->error('新密码至少 8 位');
+            if (strlen($new) < password_min_length()) return $this->error('新密码至少 ' . password_min_length() . ' 位');
             if ($new !== (string)$this->request->param('password2')) return $this->error('两次密码不一致');
             Db::table('user')->where('id', $user['id'])->update([
                 'password' => password_hash($new, PASSWORD_DEFAULT), 'updated_at' => now(),

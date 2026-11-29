@@ -15,6 +15,7 @@
           </div>
           <div class="flex mt-3">
             <a class="btn btn-ghost btn-sm" href="{url('/user/password')}">修改密码</a>
+            <a class="btn btn-ghost btn-sm" href="{url('/user/2fa')}">{if $profile.totp_enabled}管理两步验证{else}开启两步验证{/if}</a>
           </div>
         </div>
         <div class="panel">

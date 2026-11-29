@@ -1,0 +1,107 @@
+{include header}
+<div class="adm-head">
+  <div>
+    <h1>{$supplier.name} <span class="badge {if $supplier.status}ok{else}muted{/if}" style="vertical-align:middle">{if $supplier.status}启用{else}停用{/if}</span></h1>
+    <p>{option_label(\app\service\Supplier::drivers(), $supplier.driver)} · {$supplier.api_url} · 加价 {$supplier.markup}%</p>
+  </div>
+  <div class="flex" style="flex-wrap:wrap">
+    <a class="btn" href="{admin_url('/supplier/' . $supplier.id . '/remote')}">预览并拉取产品</a>
+    <form method="post" action="{admin_url('/supplier/' . $supplier.id . '/test')}">{csrf}<button class="btn" type="submit">测试连接</button></form>
+    <form method="post" action="{admin_url('/supplier/' . $supplier.id . '/sync')}">{csrf}<button class="btn" type="submit">同步服务状态</button></form>
+    <a class="btn btn-primary" href="{admin_url('/supplier/' . $supplier.id . '/edit')}">编辑配置</a>
+  </div>
+</div>
+
+<div class="grid-4">
+  <div class="stat"><div class="label">远端产品</div><div class="value">{$stats.products}</div><div class="sub">已映射 {$stats.mapped}</div></div>
+  <div class="stat"><div class="label">本地服务</div><div class="value">{$stats.services}</div><div class="sub">绑定到该上游</div></div>
+  <div class="stat"><div class="label">24h 失败</div><div class="value">{$stats.errors_24h}</div><div class="sub">查看下方日志</div></div>
+  <div class="stat"><div class="label">上次同步</div><div class="value" style="font-size:15px">{if $supplier.last_sync_at}{$supplier.last_sync_at}{else}从未{/if}</div><div class="sub">产品 / 服务</div></div>
+</div>
+
+<div class="card mt-2">
+  <div class="card-title"><h3>产品映射</h3><span class="small muted">共 {count($mappings)} 个</span></div>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>远端 ID</th><th>上游产品</th><th>本地产品</th><th>成本（原币）</th><th>本地售价</th><th>自动定价</th><th>同步时间</th></tr></thead>
+      <tbody>
+        {loop $mappings as $m}
+        <tr>
+          <td class="mono">{$m.remote_id}</td>
+          <td>{$m.name}</td>
+          <td>{if $m.product}<a href="{admin_url('/product/' . $m.product.id . '/edit')}">{$m.product.name}</a>{else}<span class="muted">未映射</span>{/if}</td>
+          <td class="small muted">
+            {loop $m.cost_data as $cycle => $row}
+            <div>{cycle_text($cycle)}: {money($row.price, $row.currency)}</div>
+            {/loop}
+          </td>
+          <td class="small">
+            {loop $m.pricing as $pr}
+            <div>{cycle_text($pr.cycle)}: <strong>{money($pr.price, $pr.currency)}</strong></div>
+            {/loop}
+          </td>
+          <td><span class="badge {if $m.auto_price}ok{else}muted{/if}">{if $m.auto_price}是{else}否{/if}</span></td>
+          <td class="small muted">{$m.synced_at}</td>
+        </tr>
+        {/loop}
+        {if !$mappings}<tr><td colspan="7" class="empty">还没有产品映射，请先「预览并拉取产品」</td></tr>{/if}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="grid-2 mt-2" style="align-items:start">
+  <div class="card">
+    <div class="card-title"><h3>上游服务</h3><span class="small muted">最近 50 个</span></div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>本地服务</th><th>客户</th><th>远端 ID</th><th>上游状态</th><th>同步</th></tr></thead>
+        <tbody>
+          {loop $services as $s}
+          <tr>
+            <td>{if $s.host}<a href="{admin_url('/host/' . $s.host.id)}">#{$s.host.id} {$s.host.domain}</a>{else}已删除{/if}</td>
+            <td class="small muted">{if $s.user}{$s.user.email}{else}-{/if}</td>
+            <td class="mono small">{$s.remote_id}</td>
+            <td><span class="badge {status_class($s.remote_status)}">{status_text($s.remote_status)}</span></td>
+            <td class="small muted">{$s.last_sync_at}</td>
+          </tr>
+          {/loop}
+          {if !$services}<tr><td colspan="5" class="empty">暂无服务</td></tr>{/if}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><h3>调用日志</h3><span class="small muted">最近 30 条</span></div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>动作</th><th>状态</th><th>信息</th><th>时间</th></tr></thead>
+        <tbody>
+          {loop $logs as $l}
+          <tr>
+            <td class="mono small">{$l.action}</td>
+            <td><span class="badge {if $l.status == 'success'}ok{else}danger{/if}">{$l.status}</span></td>
+            <td class="small muted">{mb_substr($l.message, 0, 60)}</td>
+            <td class="small muted">{$l.created_at}</td>
+          </tr>
+          {/loop}
+          {if !$logs}<tr><td colspan="4" class="empty">暂无日志</td></tr>{/if}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card mt-2">
+  <div class="between">
+    <div>
+      <h3>危险操作</h3>
+      <p class="small muted" style="margin:4px 0 0">删除货源只移除映射与上游节点，不删除已导入的本地产品和已有服务。</p>
+    </div>
+    <form method="post" action="{admin_url('/supplier/' . $supplier.id . '/delete')}" data-confirm="确定删除该货源？此操作不可撤销。">
+      {csrf}<button class="btn btn-danger" type="submit">删除货源</button>
+    </form>
+  </div>
+</div>
+{include footer}

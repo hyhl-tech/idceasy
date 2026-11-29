@@ -1,0 +1,84 @@
+{include header}
+<div class="adm-head">
+  <div>
+    <h1>预览上游产品</h1>
+    <p>{$supplier.name} · 实时读取远端产品；勾选后导入或更新到本地。</p>
+  </div>
+  <div class="flex">
+    <a class="btn" href="{admin_url('/supplier/' . $supplier.id)}">返回货源</a>
+  </div>
+</div>
+
+{if !$result.ok}
+<div class="alert error">{$result.error}</div>
+{else}
+<form method="post" action="{admin_url('/supplier/' . $supplier.id . '/pull')}">
+  {csrf}
+  <div class="card">
+    <div class="card-title"><h3>导入选项</h3><span class="small muted">共 {count($result.products)} 个远端产品</span></div>
+    <div class="grid-4">
+      <div class="form-row"><label>分组方式</label>
+        <select name="group_mode">
+          <option value="single">全部导入同一分组</option>
+          <option value="remote">按上游分组创建</option>
+        </select>
+      </div>
+      <div class="form-row"><label>目标分组</label>
+        <select name="group_id">
+          <option value="0">货源默认分组</option>
+          {loop $groups as $g}
+          <option value="{$g.id}">{$g.name}</option>
+          {/loop}
+        </select>
+      </div>
+      <div class="form-row"><label>加价（%）</label><input type="number" step="0.01" name="markup" value="{$supplier.markup}"></div>
+      <div class="form-row"><label>名称前缀 / 后缀</label>
+        <div class="flex"><input type="text" name="prefix" placeholder="前缀"><input type="text" name="suffix" placeholder="后缀"></div>
+      </div>
+    </div>
+    <div class="flex" style="flex-wrap:wrap;gap:18px">
+      <label class="check"><input type="checkbox" name="publish" value="1" checked> 导入后上架</label>
+      <label class="check"><input type="checkbox" name="create_new" value="1" checked> 创建新产品</label>
+      <label class="check"><input type="checkbox" name="update_existing" value="1" checked> 更新已有产品</label>
+      <label class="check"><input type="checkbox" name="auto_price" value="1" {if $supplier.auto_price}checked{/if}> 覆盖本地售价</label>
+    </div>
+    <div class="form-help mt-1">不勾选任何产品时，将同步全部远端产品。</div>
+  </div>
+
+  <div class="card mt-2" style="padding:0;overflow:hidden">
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th style="width:40px"><input type="checkbox" onclick="document.querySelectorAll('.remote-check').forEach(function(c){c.checked=this.checked},this)"></th><th>远端 ID</th><th>产品</th><th>分组</th><th>类型</th><th>上游成本</th><th>预计售价</th><th>状态</th></tr></thead>
+        <tbody>
+          {loop $result.products as $p}
+          <tr>
+            <td><input class="remote-check" type="checkbox" name="ids[]" value="{$p.remote_id}"></td>
+            <td class="mono small">{$p.remote_id}</td>
+            <td><strong>{$p.name}</strong>{if $p.description}<div class="small muted">{mb_substr($p.description, 0, 60)}</div>{/if}</td>
+            <td class="small">{$p.group}</td>
+            <td class="small">{$p.type}</td>
+            <td class="small muted">
+              {loop $p.pricing as $cycle => $row}
+              <div>{cycle_text($cycle)}: {money($row.price, $row.currency)}</div>
+              {/loop}
+            </td>
+            <td class="small">
+              {loop $p.preview as $cycle => $price}
+              <div>{cycle_text($cycle)}: <strong>{money($price)}</strong></div>
+              {/loop}
+            </td>
+            <td>{if $p.existing}<span class="badge ok">已导入</span>{else}<span class="badge muted">新</span>{/if}</td>
+          </tr>
+          {/loop}
+          {if !$result.products}<tr><td colspan="8" class="empty">上游没有返回产品，请检查账号权限或产品状态</td></tr>{/if}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">导入 / 更新选中产品</button>
+    <a class="btn" href="{admin_url('/supplier/' . $supplier.id)}">取消</a>
+  </div>
+</form>
+{/if}
+{include footer}

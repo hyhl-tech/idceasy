@@ -167,6 +167,30 @@ class Query
         return $this;
     }
 
+    public function whereNotNull(string $field): Query
+    {
+        $this->wheres[] = ['sql' => "`{$field}` IS NOT NULL", 'binds' => []];
+        return $this;
+    }
+
+    public function whereLike(string $field, string $value): Query
+    {
+        return $this->where($field, 'like', $value);
+    }
+
+    public function whereBetween(string $field, $from, $to): Query
+    {
+        $this->wheres[] = ['sql' => "`{$field}` BETWEEN ? AND ?", 'binds' => [$from, $to]];
+        return $this;
+    }
+
+    /** 条件成立时才追加查询条件 */
+    public function when($condition, callable $callback): Query
+    {
+        if ($condition) $callback($this, $condition);
+        return $this;
+    }
+
     public function whereRaw(string $sql, array $bindings = []): Query
     {
         $this->wheres[] = ['sql' => $sql, 'binds' => $bindings];
@@ -179,6 +203,11 @@ class Query
         return $this;
     }
 
+    public function leftJoin(string $table, string $on): Query
+    {
+        return $this->join($table, $on, 'LEFT');
+    }
+
     public function group(string $field): Query
     {
         $this->groups[] = $field;
@@ -189,6 +218,13 @@ class Query
     {
         $dir = strtoupper($dir) === 'DESC' ? 'DESC' : 'ASC';
         $this->orders[] = "`{$field}` {$dir}";
+        return $this;
+    }
+
+    /** 原生排序表达式（调用方需确保安全） */
+    public function orderRaw(string $expr): Query
+    {
+        $this->orders[] = $expr;
         return $this;
     }
 
@@ -263,18 +299,88 @@ class Query
         $clone->limit = null;
         $clone->offset = null;
         $clone->fields = ['COUNT(*) AS c'];
+        if ($clone->groups) {
+            $sub = clone $this;
+            $sub->orders = [];
+            $sub->limit = null;
+            $sub->offset = null;
+            $sql = 'SELECT COUNT(*) AS c FROM (' . $sub->toSql() . ') AS _t';
+            $row = Db::first($sql, $sub->bindings());
+            return (int)($row['c'] ?? 0);
+        }
+        $row = $clone->select()[0] ?? ['c' => 0];
+        return (int)$row['c'];
+    }
+
+    public function countDistinct(string $field): int
+    {
+        $clone = clone $this;
+        $clone->orders = [];
+        $clone->limit = null;
+        $clone->offset = null;
+        $clone->fields = ["COUNT(DISTINCT `{$field}`) AS c"];
         $row = $clone->select()[0] ?? ['c' => 0];
         return (int)$row['c'];
     }
 
     public function sum(string $field): float
     {
+        return (float)($this->aggregate("COALESCE(SUM(`{$field}`),0)") ?? 0);
+    }
+
+    public function max(string $field): float
+    {
+        return (float)($this->aggregate("COALESCE(MAX(`{$field}`),0)") ?? 0);
+    }
+
+    public function min(string $field): float
+    {
+        return (float)($this->aggregate("COALESCE(MIN(`{$field}`),0)") ?? 0);
+    }
+
+    public function avg(string $field): float
+    {
+        return (float)($this->aggregate("COALESCE(AVG(`{$field}`),0)") ?? 0);
+    }
+
+    protected function aggregate(string $expr)
+    {
         $clone = clone $this;
         $clone->orders = [];
         $clone->limit = null;
         $clone->offset = null;
-        $clone->fields = ["COALESCE(SUM(`{$field}`),0) AS s"];
-        return (float)($clone->select()[0]['s'] ?? 0);
+        $clone->fields = [$expr . ' AS s'];
+        return $clone->select()[0]['s'] ?? 0;
+    }
+
+    /** 分块遍历，避免一次性载入大量数据 */
+    public function chunk(int $size, callable $callback): void
+    {
+        $page = 1;
+        do {
+            $rows = $this->page($page, $size)->select();
+            if (!$rows) break;
+            if ($callback($rows) === false) break;
+            $page++;
+        } while (count($rows) === $size);
+    }
+
+    public function toSql(): string
+    {
+        $sql = 'SELECT ' . implode(', ', $this->fields) . ' FROM ' . $this->tableName();
+        if ($this->joins) $sql .= ' ' . implode(' ', $this->joins);
+        [$where] = $this->buildWhere();
+        $sql .= $where;
+        if ($this->groups) $sql .= ' GROUP BY ' . implode(',', $this->groups);
+        if ($this->orders) $sql .= ' ORDER BY ' . implode(', ', $this->orders);
+        if ($this->limit !== null) $sql .= ' LIMIT ' . $this->limit . ($this->offset ? ' OFFSET ' . $this->offset : '');
+        return $sql;
+    }
+
+    public function bindings(): array
+    {
+        [, $binds] = $this->buildWhere();
+        return $binds;
     }
 
     public function exists(): bool

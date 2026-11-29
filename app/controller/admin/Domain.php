@@ -21,6 +21,21 @@ class Domain extends Base
         }
         $status = (string)$this->request->param('status', '');
         if ($status !== '') $q->where('status', $status);
+        if ($this->wantsExport()) {
+            $rows = $q->limit(5000)->select();
+            return $this->exportCsv('domains-' . date('Ymd') . '.csv', [
+                'domain' => '域名', 'user' => '客户', 'registrar' => '注册商', 'status' => '状态',
+                'reg_date' => '注册时间', 'expire_date' => '到期时间', 'auto_renew' => '自动续费',
+            ], $rows, function ($r) {
+                $user = Db::table('user')->where('id', $r['user_id'])->find();
+                return [
+                    'domain' => $r['domain'], 'user' => $user['email'] ?? $r['user_id'],
+                    'registrar' => $r['registrar'], 'status' => status_text($r['status']),
+                    'reg_date' => $r['reg_date'], 'expire_date' => $r['expire_date'],
+                    'auto_renew' => (int)$r['auto_renew'] === 1 ? '是' : '否',
+                ];
+            });
+        }
         $pagination = $q->order('id', 'desc')->paginate(20, $this->pageNo());
         foreach ($pagination['data'] as &$row) {
             $row['user'] = Db::table('user')->where('id', $row['user_id'])->find();
@@ -108,6 +123,14 @@ class Domain extends Base
                     'updated_at' => now(),
                 ]);
                 $res = ['ok' => true];
+                break;
+            case 'custom':
+                try {
+                    \app\service\CustomFields::save('domain', $id, (array)$this->request->param('cf', []));
+                    $res = ['ok' => true, 'msg' => '自定义字段已保存'];
+                } catch (\Throwable $e) {
+                    $res = ['ok' => false, 'error' => $e->getMessage()];
+                }
                 break;
             case 'delete':
                 if ($domain['registrar_domain_id'] !== '' && !in_array($domain['status'], ['expired', 'cancelled'], true)) {

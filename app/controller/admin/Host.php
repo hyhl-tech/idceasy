@@ -21,6 +21,21 @@ class Host extends Base
         }
         $status = (string)$this->request->param('status', '');
         if ($status !== '') $q->where('status', $status);
+        if ($this->wantsExport()) {
+            $rows = $q->limit(5000)->select();
+            return $this->exportCsv('services-' . date('Ymd') . '.csv', [
+                'id' => 'ID', 'domain' => '域名/标识', 'user' => '客户', 'product' => '产品',
+                'module' => '模块', 'status' => '状态', 'next_due' => '到期时间', 'created_at' => '创建时间',
+            ], $rows, function ($r) {
+                $user = Db::table('user')->where('id', $r['user_id'])->find();
+                $product = Db::table('product')->where('id', $r['product_id'])->find();
+                return [
+                    'id' => $r['id'], 'domain' => $r['domain'], 'user' => $user['email'] ?? $r['user_id'],
+                    'product' => $product['name'] ?? '', 'module' => $r['module'], 'status' => status_text($r['status']),
+                    'next_due' => $r['next_due'], 'created_at' => $r['created_at'],
+                ];
+            });
+        }
         $pagination = $q->order('id', 'desc')->paginate(20, $this->pageNo());
         foreach ($pagination['data'] as &$row) {
             $row['user'] = Db::table('user')->where('id', $row['user_id'])->find();
@@ -98,6 +113,20 @@ class Host extends Base
             case 'renew':
                 \app\service\Billing::renewHost($id, (string)$this->request->param('cycle', $host['cycle']));
                 $res = ['ok' => true];
+                break;
+            case 'custom':
+                try {
+                    \app\service\CustomFields::save('host', $id, (array)$this->request->param('cf', []));
+                    $res = ['ok' => true, 'msg' => '自定义字段已保存'];
+                } catch (\Throwable $e) {
+                    $res = ['ok' => false, 'error' => $e->getMessage()];
+                }
+                break;
+            case 'clear_cancel':
+                Db::table('host')->where('id', $id)->update([
+                    'cancel_at' => null, 'cancel_reason' => '', 'auto_renew' => 1, 'updated_at' => now(),
+                ]);
+                $res = ['ok' => true, 'msg' => '已撤销取消申请'];
                 break;
             default:
                 return $this->error('未知操作');

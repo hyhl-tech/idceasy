@@ -193,6 +193,7 @@ class Product extends Base
         Db::table('product_option_value')->whereIn('option_id', Db::table('product_option')->where('product_id', $id)->column('id'))->delete();
         Db::table('product_option')->where('product_id', $id)->delete();
         Db::table('pricing')->where('product_id', $id)->delete();
+        Db::table('supplier_product')->where('product_id', $id)->delete();
         Db::table('product')->where('id', $id)->delete();
         $this->logAction('删除产品', ['id' => $id]);
         return $this->success('产品已删除');

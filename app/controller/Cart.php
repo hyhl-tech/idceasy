@@ -39,9 +39,14 @@ class Cart extends Front
             $row = Db::table('domain_tld')->where('tld', $tld)->where('status', 1)->find();
             if (!$row) return $this->error('暂不支持 .' . $tld . ' 后缀');
             $years = max(1, min(10, $this->request->int('years', 1)));
+            $quote = \app\service\DomainService::quote($domain, $years);
+            $best = $quote['best'] ?? null;
             cart_add([
                 'type' => 'domain', 'product_id' => 0, 'domain' => $domain, 'tld' => $tld,
-                'cycle' => 'annual', 'qty' => $years, 'price' => (float)$row['register_price'],
+                'cycle' => 'annual', 'qty' => $years,
+                'price' => (float)($best['price'] ?? $row['register_price']),
+                'currency' => base_currency(),
+                'registrar' => (string)($best['registrar'] ?? $row['registrar']),
                 'name' => $domain, 'options' => [],
             ]);
             return $this->redirect(url('/cart'));
@@ -52,31 +57,36 @@ class Cart extends Front
         if (!$product) return $this->error('产品不存在');
         $cycle = (string)$this->request->param('cycle', 'monthly');
         if (!in_array($cycle, cycles(), true)) $cycle = 'monthly';
+        $domain = trim((string)$this->request->param('domain'));
+        if ((int)$product['require_domain'] === 1 && $domain === '') return $this->error('请填写要绑定的域名');
+        if ($product['type'] === 'domain' && $domain === '') return $this->error('请填写要注册的域名');
         if ($product['type'] === 'domain') {
-            $domain = strtolower(trim((string)$this->request->param('domain')));
+            $cycle = 'annual';
+            $domain = strtolower($domain);
             if (!preg_match('/^([a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,12}$/', $domain)) {
-                return $this->error('请填写要注册的域名');
+                return $this->error('域名格式不正确');
             }
             $tld = substr($domain, strrpos($domain, '.') + 1);
             $tldRow = Db::table('domain_tld')->where('tld', $tld)->where('status', 1)->find();
             if (!$tldRow) return $this->error('暂不支持 .' . $tld . ' 后缀');
-            $months = cycle_months($cycle);
-            $years = max(1, (int)round($months / 12));
-            cart_add([
-                'type' => 'domain', 'product_id' => 0, 'domain' => $domain, 'tld' => $tld,
-                'cycle' => 'annual', 'qty' => $years, 'price' => (float)$tldRow['register_price'],
-                'name' => $domain, 'options' => [],
-            ]);
-            return $this->redirect(url('/cart'));
         }
         $pricing = Db::table('pricing')->where(['product_id' => $productId, 'cycle' => $cycle, 'enabled' => 1])->find();
         if (!$pricing) return $this->error('该计费周期不可用');
-        $domain = trim((string)$this->request->param('domain'));
-        if ((int)$product['require_domain'] === 1 && $domain === '') return $this->error('请填写要绑定的域名');
         $options = array_map('intval', (array)$this->request->param('options', []));
+        foreach (Db::table('product_option')->where('product_id', $productId)->where('required', 1)->select() as $required) {
+            $has = false;
+            foreach (Db::table('product_option_value')->whereIn('id', $options)->where('option_id', $required['id'])->column('id') as $_) {
+                $has = true;
+                break;
+            }
+            if (!$has) return $this->error('请选择必填选项：' . $required['name']);
+        }
+        $qty = $product['type'] === 'domain'
+            ? max(1, min(10, $this->request->int('qty', 1)))
+            : max(1, min(10, $this->request->int('qty', 1)));
         cart_add([
             'type' => 'product', 'product_id' => $productId, 'domain' => $domain,
-            'cycle' => $cycle, 'qty' => max(1, min(10, $this->request->int('qty', 1))),
+            'cycle' => $cycle, 'qty' => $qty,
             'options' => $options, 'name' => $product['name'],
         ]);
         hook('cart.added', ['product_id' => $productId, 'cycle' => $cycle]);
@@ -136,6 +146,11 @@ class Cart extends Front
 
         if ($this->request->isPost()) {
             if (!$this->request->bool('agree')) return $this->error('请阅读并同意服务条款');
+            try {
+                \app\service\CustomFields::save('client', (int)$user['id'], (array)$this->request->param('cf', []));
+            } catch (\Throwable $e) {
+                return $this->error($e->getMessage(), url('/checkout'));
+            }
             $payload = [];
             foreach ($items as $item) {
                 $payload[] = [
@@ -168,7 +183,7 @@ class Cart extends Front
             $row = $item;
             $row['key'] = $key;
             if (in_array(($item['type'] ?? ''), ['domain', 'transfer'], true)) {
-                $row['price'] = (float)$item['price'];
+                $row['price'] = convert_currency((float)$item['price'], (string)($item['currency'] ?? base_currency()), display_currency());
                 $row['amount'] = $row['price'] * (int)$item['qty'];
                 $row['setup_fee'] = 0;
                 $row['cycle_text'] = $item['qty'] . ' 年';
@@ -183,7 +198,7 @@ class Cart extends Front
             $names = [];
             if (!empty($item['options'])) {
                 foreach (Db::table('product_option_value')->whereIn('id', (array)$item['options'])->select() as $v) {
-                    $optionAmount += (float)$v['price'];
+                    $optionAmount += convert_currency((float)$v['price'], base_currency(), display_currency());
                     $names[] = $v['name'];
                 }
             }

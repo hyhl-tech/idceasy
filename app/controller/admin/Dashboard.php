@@ -68,6 +68,7 @@ class Dashboard extends Base
             'stats' => $stats, 'revenue' => $revenue, 'recentOrders' => $recentOrders,
             'recentTickets' => $recentTickets, 'expiringDomains' => $expiringDomains,
             'expiringHosts' => $expiringHosts, 'servers' => $servers, 'title' => '仪表盘',
+            'upgradeNeeded' => \app\service\Migrator::needed(),
         ]);
     }
 }

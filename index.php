@@ -5,7 +5,7 @@
  */
 declare(strict_types=1);
 
-define('IDCEASY_VERSION', '1.0.0');
+define('IDCEASY_VERSION', '2.0.0');
 define('BASE_PATH', __DIR__);
 define('CORE_PATH', BASE_PATH . '/core');
 define('APP_PATH', BASE_PATH . '/app');

@@ -76,8 +76,9 @@ class DomainService
         $currency = strtoupper($currency);
         $base = self::baseCurrency();
         if ($currency === '' || $currency === $base) return round($amount, 4);
-        $c = currency_info($currency);
-        $rate = (float)($c['rate'] ?? 0);
+        $row = Db::table('currency')->where('code', $currency)->find();
+        if (!$row) return 0.0;
+        $rate = (float)$row['rate'];
         if ($rate <= 0) return 0.0;
         return round($amount / $rate, 4);
     }
@@ -177,7 +178,7 @@ class DomainService
         $offer['cost_base'] = $cost > 0 ? self::toBase($cost, $currency) : 0.0;
 
         // 关闭比价时始终使用后台定价；开启比价时成本价 + 加价，无报价则回落到后台定价
-        $fixed = (float)($tldRow['register_price'] ?? 0);
+        $fixed = convert_currency((float)($tldRow['register_price'] ?? 0), (string)($tldRow['currency'] ?? base_currency()), base_currency());
         if ($compare && $offer['cost_base'] > 0) {
             $offer['price'] = round($offer['cost_base'] * (1 + self::markup() / 100), 2);
         } else {
@@ -305,13 +306,15 @@ class DomainService
             $row = $q['row'];
             $quote = self::quote($domain, 1);
             $best = $quote['best'] ?? null;
+            $tldCurrency = (string)($row['currency'] ?? base_currency());
             $item = [
                 'domain' => $domain, 'tld' => $row['tld'],
                 'available' => $best ? true : self::firstAvailable($quote['items'] ?? []),
-                'premium' => false, 'price' => (float)$row['register_price'],
-                'renew_price' => (float)$row['renew_price'],
-                'transfer_price' => (float)$row['transfer_price'],
-                'currency' => $row['currency'], 'registrar' => $row['registrar'],
+                'premium' => false,
+                'price' => $best ? (float)$best['price'] : convert_currency((float)$row['register_price'], $tldCurrency, base_currency()),
+                'renew_price' => convert_currency((float)$row['renew_price'], $tldCurrency, base_currency()),
+                'transfer_price' => convert_currency((float)$row['transfer_price'], $tldCurrency, base_currency()),
+                'currency' => base_currency(), 'registrar' => $row['registrar'],
                 'offers' => $quote['items'] ?? [], 'compare_count' => 0,
                 'error' => $best ? '' : ($quote['error'] ?? '查询失败'),
             ];
@@ -376,6 +379,14 @@ class DomainService
             'updated_at' => now(),
         ]);
         hook('domain.registered', ['domain_id' => $domainId, 'domain' => $domain['domain']]);
+        try {
+            notify_event('domain.registered', ['domain_id' => $domainId, 'domain' => $domain['domain']], [
+                'title' => '域名已注册 ' . $domain['domain'],
+                'content' => '客户 #' . $domain['user_id'] . ' 的域名注册成功，到期 ' . $expire,
+                'url' => abs_url('/admin/domain/' . $domainId),
+                'admin' => true,
+            ]);
+        } catch (\Throwable $e) {}
         if ($user) {
             Mailer::sendTemplate('domain_expiry', $user['email'], [
                 'name' => $user['name'] ?: $user['email'], 'domain' => $domain['domain'],
@@ -510,6 +521,72 @@ class DomainService
         if (empty($res['ok'])) return ['ok' => false, 'error' => $res['error'] ?? '操作失败'];
         Db::table('domain')->where('id', $domainId)->update(['privacy' => $enable ? 1 : 0, 'updated_at' => now()]);
         return ['ok' => true];
+    }
+
+    /* ------------------------------------------------------------------
+     * DNS 记录（注册商插件实现时可用）
+     * ------------------------------------------------------------------ */
+    public static function dnsGet(int $domainId): array
+    {
+        $domain = Db::table('domain')->where('id', $domainId)->find();
+        if (!$domain) return ['ok' => false, 'error' => '域名不存在'];
+        $reg = self::registrarFor($domain['tld'], $domain['registrar'] ?: null);
+        if (!$reg['ok']) return $reg;
+        try {
+            $res = $reg['plugin']->dnsGet($domain['domain']);
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+        if (empty($res['ok'])) return $res;
+        $records = $res['records'] ?? $res['data'] ?? [];
+        $out = [];
+        foreach ((array)$records as $row) {
+            if (!is_array($row)) continue;
+            $out[] = [
+                'type' => strtoupper((string)($row['type'] ?? 'A')),
+                'name' => (string)($row['name'] ?? $row['host'] ?? '@'),
+                'value' => (string)($row['value'] ?? $row['content'] ?? $row['data'] ?? ''),
+                'ttl' => (int)($row['ttl'] ?? 3600),
+                'priority' => (int)($row['priority'] ?? $row['prio'] ?? 0),
+            ];
+        }
+        return ['ok' => true, 'records' => $out];
+    }
+
+    public static function dnsSet(int $domainId, array $records): array
+    {
+        $domain = Db::table('domain')->where('id', $domainId)->find();
+        if (!$domain) return ['ok' => false, 'error' => '域名不存在'];
+        $clean = [];
+        $allowed = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA'];
+        foreach ($records as $row) {
+            if (!is_array($row)) continue;
+            $type = strtoupper(trim((string)($row['type'] ?? '')));
+            $name = trim((string)($row['name'] ?? ''));
+            $value = trim((string)($row['value'] ?? ''));
+            if ($type === '' && $name === '' && $value === '') continue;
+            if (!in_array($type, $allowed, true)) return ['ok' => false, 'error' => '不支持的记录类型：' . $type];
+            if ($name === '' || $value === '') return ['ok' => false, 'error' => '记录主机与值不能为空'];
+            $clean[] = [
+                'type' => $type, 'name' => $name, 'value' => $value,
+                'ttl' => max(60, min(86400, (int)($row['ttl'] ?? 3600))),
+                'priority' => max(0, (int)($row['priority'] ?? 0)),
+            ];
+        }
+        if (!$clean) return ['ok' => false, 'error' => '请至少填写一条记录'];
+        $reg = self::registrarFor($domain['tld'], $domain['registrar'] ?: null);
+        if (!$reg['ok']) return $reg;
+        try {
+            $res = $reg['plugin']->dnsSet($domain['domain'], $clean);
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+        if (empty($res['ok'])) return ['ok' => false, 'error' => $res['error'] ?? 'DNS 修改失败'];
+        Db::table('domain')->where('id', $domainId)->update([
+            'dns' => json_encode($clean, JSON_UNESCAPED_UNICODE), 'updated_at' => now(),
+        ]);
+        hook('domain.dns_changed', ['domain_id' => $domainId, 'records' => $clean]);
+        return ['ok' => true, 'records' => $clean];
     }
 
     /* ------------------------------------------------------------------

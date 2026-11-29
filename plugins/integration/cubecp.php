@@ -16,6 +16,8 @@ return new class extends \plugins\Integration {
                 ['name' => 'key', 'label' => 'Bridge Key', 'type' => 'password', 'required' => true],
                 ['name' => 'auto_pull', 'label' => '计划任务自动拉取客户', 'type' => 'checkbox'],
                 ['name' => 'auto_push', 'label' => '新用户自动推送', 'type' => 'checkbox'],
+                ['name' => 'sign', 'label' => '使用 HMAC 签名', 'type' => 'checkbox'],
+                ['name' => 'currency', 'label' => '产品结算货币', 'type' => 'text'],
             ],
         ];
     }
@@ -23,10 +25,15 @@ return new class extends \plugins\Integration {
     protected function call(string $action, array $data = []): array
     {
         $url = rtrim((string)$this->config('api_url', ''), '/') . '/api/cube';
-        $res = $this->http('POST', $url, ['action' => $action, 'data' => $data], [
-            'X-ICE-KEY: ' . (string)$this->config('key', ''),
-            'Content-Type: application/json',
-        ], ['json' => true]);
+        $key = (string)$this->config('key', '');
+        $payload = json_encode(['action' => $action, 'data' => $data], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $headers = ['X-ICE-KEY: ' . $key, 'Content-Type: application/json'];
+        if ((string)$this->config('sign', '0') === '1') {
+            $ts = (string)time();
+            $headers[] = 'X-ICE-TIMESTAMP: ' . $ts;
+            $headers[] = 'X-ICE-SIGN: ' . hash_hmac('sha256', $ts . $payload, $key);
+        }
+        $res = $this->http('POST', $url, [], $headers, ['raw' => $payload, 'json' => true, 'timeout' => 30]);
         if ($res['error'] !== '') return ['ok' => false, 'error' => '网络错误：' . $res['error']];
         $json = $res['json'];
         if (!is_array($json)) return ['ok' => false, 'error' => '返回格式异常'];
@@ -88,6 +95,66 @@ return new class extends \plugins\Integration {
         ]);
         if (!$res['ok']) return $res;
         return ['ok' => true, 'msg' => '已推送到财务系统', 'remote_id' => $res['data']['id'] ?? null];
+    }
+
+    public function pullProducts(): array
+    {
+        $res = $this->call('product.list', ['limit' => 500]);
+        if (!$res['ok']) return $res;
+        $rows = $res['data']['items'] ?? $res['data'] ?? [];
+        if (!is_array($rows)) $rows = [];
+        $products = [];
+        foreach ($rows as $p) {
+            if (!is_array($p) || empty($p['id'])) continue;
+            $products[] = [
+                'remote_id' => (string)$p['id'], 'name' => (string)($p['name'] ?? ''),
+                'group' => (string)($p['group'] ?? $p['group_name'] ?? '默认'),
+                'type' => (string)($p['type'] ?? 'host'),
+                'description' => strip_tags((string)($p['description'] ?? '')),
+                'pricing' => (array)($p['pricing'] ?? []), 'stock' => (int)($p['stock'] ?? 0), 'raw' => $p,
+            ];
+        }
+        return ['ok' => true, 'msg' => '已拉取 ' . count($products) . ' 个产品', 'products' => $products];
+    }
+
+    public function syncServices(): array
+    {
+        $res = $this->call('host.list', ['limit' => 200]);
+        if (!$res['ok']) return $res;
+        $rows = $res['data']['items'] ?? $res['data'] ?? [];
+        return ['ok' => true, 'msg' => '远端共有 ' . count((array)$rows) . ' 个服务', 'services' => $rows];
+    }
+
+    public function pushOrder(array $order): array
+    {
+        $user = $order['user'] ?? [];
+        $client = $this->call('client.get', ['email' => (string)($user['email'] ?? '')]);
+        $clientId = (int)($client['data']['id'] ?? 0);
+        if (!$clientId) {
+            $push = $this->push($user);
+            if (empty($push['ok'])) return $push;
+            $clientId = (int)($push['remote_id'] ?? 0);
+        }
+        $items = [];
+        foreach ((array)($order['items'] ?? []) as $item) {
+            $items[] = [
+                'product_id' => (int)($item['remote_id'] ?? $item['product_id'] ?? 0),
+                'cycle' => (string)($item['cycle'] ?? 'monthly'),
+                'qty' => (int)($item['qty'] ?? 1),
+                'domain' => (string)($item['domain'] ?? ''),
+            ];
+        }
+        $res = $this->call('order.create', ['user_id' => $clientId, 'items' => $items, 'note' => 'idceasy push']);
+        return $res['ok'] ? ['ok' => true, 'msg' => '订单已推送', 'data' => $res['data']] : $res;
+    }
+
+    public function actions(): array
+    {
+        return [
+            ['label' => '拉取客户', 'action' => 'pull'],
+            ['label' => '拉取产品', 'action' => 'pullProducts'],
+            ['label' => '同步服务', 'action' => 'syncServices'],
+        ];
     }
 
     public function stats(): array

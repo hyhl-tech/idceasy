@@ -49,6 +49,12 @@ class Data extends Base
         }
         $order = $cfg['order'] ?? 'id desc';
         [$field, $dir] = array_pad(explode(' ', $order), 2, 'desc');
+        if ($this->wantsExport()) {
+            $rows = $q->order($field, $dir)->limit(5000)->select();
+            $headers = [];
+            foreach ($cfg['columns'] as $col) $headers[$col['field']] = $col['label'];
+            return $this->exportCsv($entity . '-' . date('Ymd') . '.csv', $headers, $rows);
+        }
         $pagination = $q->order($field, $dir)->paginate(20, $this->pageNo());
         return $this->view('table', [
             'title' => $cfg['title'],
@@ -193,6 +199,21 @@ class Data extends Base
             if ($isNew && empty($data['password'])) throw new HttpException('请设置登录密码', 422);
             if (empty($data['password'])) unset($data['password']);
         }
+        if ($entity === 'custom_field') {
+            $data['name'] = preg_replace('/[^a-zA-Z0-9_]/', '', (string)($data['name'] ?? ''));
+            if ($data['name'] === '') throw new HttpException('字段键不能为空，只能使用字母、数字、下划线', 422);
+            if (!array_key_exists((string)($data['entity'] ?? ''), \app\service\CustomFields::ENTITIES)) {
+                $data['entity'] = 'client';
+            }
+            if (!array_key_exists((string)($data['type'] ?? ''), \app\service\CustomFields::TYPES)) {
+                $data['type'] = 'text';
+            }
+        }
+        if ($entity === 'admin_menu') {
+            $data['url'] = trim((string)($data['url'] ?? ''));
+            if ($data['url'] === '') throw new HttpException('请填写菜单链接', 422);
+            if (empty($data['perm'])) $data['perm'] = '*';
+        }
         return $data;
     }
 
@@ -204,6 +225,8 @@ class Data extends Base
         $currencies = array_column(Db::table('currency')->select(), 'code', 'code');
         $registrars = [];
         foreach (Plugin::discover('registrar') as $id => $info) $registrars[$id] = $info['title'] ?? $id;
+        $entities = \app\service\CustomFields::ENTITIES;
+        $fieldTypes = \app\service\CustomFields::TYPES;
 
         $money = ['type' => 'money'];
         $text = ['type' => 'text'];
@@ -400,6 +423,59 @@ class Data extends Base
                     ['name' => 'title', 'label' => '标题', 'type' => 'text', 'required' => true],
                     ['name' => 'message', 'label' => '内容', 'type' => 'textarea', 'rows' => 6],
                 ],
+            ],
+            'custom_field' => [
+                'table' => 'custom_field', 'title' => '自定义字段', 'perm' => 'custom', 'order' => 'sort asc, id asc',
+                'search' => ['name', 'label', 'entity'],
+                'columns' => [
+                    ['field' => 'id', 'label' => 'ID', 'width' => '60px'],
+                    ['field' => 'entity', 'label' => '对象', 'type' => 'map', 'options' => $entities],
+                    ['field' => 'label', 'label' => '字段名称'],
+                    ['field' => 'name', 'label' => '字段键'],
+                    ['field' => 'type', 'label' => '类型', 'type' => 'map', 'options' => $fieldTypes],
+                    ['field' => 'required', 'label' => '必填', 'type' => 'bool'],
+                    ['field' => 'show_client', 'label' => '客户可见', 'type' => 'bool'],
+                    ['field' => 'active', 'label' => '启用', 'type' => 'bool'],
+                    ['field' => 'sort', 'label' => '排序'],
+                ],
+                'fields' => [
+                    ['name' => 'entity', 'label' => '对象', 'type' => 'select', 'options' => $entities, 'required' => true],
+                    ['name' => 'name', 'label' => '字段键', 'type' => 'text', 'required' => true, 'help' => '只能使用字母、数字、下划线，如 vat_number'],
+                    ['name' => 'label', 'label' => '字段名称', 'type' => 'text', 'required' => true],
+                    ['name' => 'type', 'label' => '字段类型', 'type' => 'select', 'options' => $fieldTypes],
+                    ['name' => 'options', 'label' => '选项', 'type' => 'code', 'rows' => 6, 'help' => '仅 select/radio/multiselect 使用。每行 value|显示名，或 JSON {"v":"显示名"}'],
+                    ['name' => 'default_value', 'label' => '默认值', 'type' => 'text'],
+                    ['name' => 'help', 'label' => '提示文字', 'type' => 'text'],
+                    ['name' => 'sort', 'label' => '排序', 'type' => 'number'],
+                    ['name' => 'required', 'label' => '必填', 'type' => 'checkbox'],
+                    ['name' => 'show_client', 'label' => '客户可见', 'type' => 'checkbox'],
+                    ['name' => 'show_admin', 'label' => '后台可见', 'type' => 'checkbox'],
+                    ['name' => 'active', 'label' => '启用', 'type' => 'checkbox'],
+                ],
+                'defaults' => ['entity' => 'client', 'type' => 'text', 'active' => 1, 'show_client' => 1, 'show_admin' => 1],
+            ],
+            'admin_menu' => [
+                'table' => 'admin_menu', 'title' => '自定义菜单', 'perm' => 'custom', 'order' => 'sort asc, id asc',
+                'search' => ['title', 'group_title', 'url'],
+                'columns' => [
+                    ['field' => 'id', 'label' => 'ID', 'width' => '60px'],
+                    ['field' => 'group_title', 'label' => '分组'],
+                    ['field' => 'title', 'label' => '标题'],
+                    ['field' => 'url', 'label' => '地址'],
+                    ['field' => 'perm', 'label' => '权限'],
+                    ['field' => 'status', 'label' => '启用', 'type' => 'bool'],
+                ],
+                'fields' => [
+                    ['name' => 'group_title', 'label' => '分组名称', 'type' => 'text', 'help' => '如「系统」或新建「自定义」'],
+                    ['name' => 'title', 'label' => '菜单标题', 'type' => 'text', 'required' => true],
+                    ['name' => 'url', 'label' => '链接地址', 'type' => 'text', 'required' => true, 'help' => '可填完整 URL 或站内 /admin/xxx'],
+                    ['name' => 'perm', 'label' => '所需权限', 'type' => 'text', 'help' => '填 * 表示所有管理员可见，或 plugin.view 等'],
+                    ['name' => 'icon', 'label' => '图标标识', 'type' => 'text'],
+                    ['name' => 'target', 'label' => '打开方式', 'type' => 'select', 'options' => ['' => '当前窗口', '_blank' => '新窗口']],
+                    ['name' => 'sort', 'label' => '排序', 'type' => 'number'],
+                    ['name' => 'status', 'label' => '启用', 'type' => 'checkbox'],
+                ],
+                'defaults' => ['group_title' => '自定义', 'perm' => '*', 'status' => 1],
             ],
             'staff' => [
                 'table' => 'admin', 'title' => '员工', 'perm' => 'staff', 'order' => 'id asc', 'search' => ['username', 'name', 'email'],

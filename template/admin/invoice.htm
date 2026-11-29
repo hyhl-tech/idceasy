@@ -88,6 +88,14 @@
         <span class="muted">备注</span><span>{$invoice.note}</span>
       </div>
     </div>
+    <div class="card mt-2">
+      <div class="card-title"><h3>自定义字段</h3></div>
+      <form method="post" action="{admin_url('/invoice/' . $invoice.id . '/custom')}">
+        {csrf}
+        {:custom_fields_html('invoice', $invoice.id, 'admin')}
+        <button class="btn btn-sm btn-primary" type="submit">保存自定义字段</button>
+      </form>
+    </div>
   </div>
 </div>
 {include footer}

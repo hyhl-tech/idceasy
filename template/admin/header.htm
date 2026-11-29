@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{if !empty($title)}{$title} - {/if}管理后台</title>
 <link rel="stylesheet" href="{asset('css/admin.css')}">
+{:plugin_assets('front', 'css')}
 </head>
 <body>
 <div class="admin">
@@ -19,7 +20,7 @@
       <nav class="side-nav">
         {loop $group.items as $item}
         {if can($item.perm)}
-        <a href="{$item.url}">{$item.title}</a>
+        <a href="{$item.url}" {if !empty($item.target)}target="{$item.target}"{/if}>{$item.title}</a>
         {/if}
         {/loop}
       </nav>

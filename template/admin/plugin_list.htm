@@ -1,7 +1,28 @@
 {include header}
 <div class="adm-head">
-  <div><h1>插件</h1><p>目录 /plugins 下的插件会被自动发现；启用并配置后即可使用。</p></div>
+  <div><h1>插件</h1><p>目录 /plugins 下的插件会被自动发现；支持单文件与目录插件，启用并配置后即可使用。</p></div>
   <span class="small muted">开发规范见根目录 PLUGIN_DEVELOPMENT.md</span>
+</div>
+
+<div class="card" style="margin-bottom:18px">
+  <div class="card-title"><h3>安装插件包</h3><span class="small muted">zip，最大 20MB</span></div>
+  <form method="post" action="{admin_url('/plugin/install')}" enctype="multipart/form-data" class="flex" style="flex-wrap:wrap;align-items:flex-end">
+    {csrf}
+    <div class="form-row" style="margin:0;min-width:180px">
+      <label>插件类型</label>
+      <select name="type">
+        {loop $types as $key => $label}
+        <option value="{$key}">{$label}</option>
+        {/loop}
+      </select>
+    </div>
+    <div class="form-row" style="margin:0;flex:1;min-width:240px">
+      <label>zip 插件包</label>
+      <input type="file" name="package" accept=".zip" required style="padding:6px">
+    </div>
+    <button class="btn btn-primary" type="submit">上传并安装</button>
+  </form>
+  <div class="form-help">目录插件应包含 plugin.php；单文件插件可直接放一个 .php。安装后请到配置页填写参数并启用。</div>
 </div>
 
 {loop $types as $type => $label}
@@ -18,6 +39,7 @@
         <span>v{$p.version}</span>
         {if $p.author}<span>{$p.author}</span>{/if}
         <span class="mono">{$p.id}</span>
+        {if $p.dir}<span class="badge blue">目录</span>{/if}
       </div>
       <div class="plugin-desc">{if $p.description}{$p.description}{else}暂无描述{/if}</div>
       {if $p.error}<div class="alert error" style="margin:0;font-size:12px">{$p.error}</div>{/if}
@@ -27,14 +49,24 @@
         <form method="post" action="{admin_url('/plugin/' . $type . '/' . $p.id . '/toggle')}">
           {csrf}<button class="btn btn-sm" type="submit">{if $p.enabled}停用{else}启用{/if}</button>
         </form>
+        {if $type != 'addon'}
         <form method="post" action="{admin_url('/plugin/' . $type . '/' . $p.id . '/test')}">
           {csrf}<button class="btn btn-sm" type="submit">测试</button>
         </form>
+        {/if}
+        {if $type == 'integration'}
+        <form method="post" action="{admin_url('/plugin/' . $type . '/' . $p.id . '/sync')}">
+          {csrf}<button class="btn btn-sm" type="submit">同步</button>
+        </form>
+        {/if}
         {else}
         <form method="post" action="{admin_url('/plugin/' . $type . '/' . $p.id . '/toggle')}">
           {csrf}<button class="btn btn-sm btn-primary" type="submit">安装启用</button>
         </form>
         {/if}
+        <form method="post" action="{admin_url('/plugin/' . $type . '/' . $p.id . '/delete')}" data-confirm="确定删除该插件文件？建议先停用并备份。">
+          {csrf}<button class="btn btn-sm btn-danger" type="submit">删除</button>
+        </form>
       </div>
     </div>
     {/loop}

@@ -17,6 +17,8 @@ return new class extends \plugins\Integration {
                 ['name' => 'secret', 'label' => 'API Secret', 'type' => 'password', 'required' => true],
                 ['name' => 'auto_pull', 'label' => '计划任务自动拉取客户', 'type' => 'checkbox'],
                 ['name' => 'auto_push', 'label' => '新用户自动推送到 WHMCS', 'type' => 'checkbox'],
+                ['name' => 'currency', 'label' => '产品结算货币', 'type' => 'text', 'help' => '默认取站点基准货币'],
+                ['name' => 'paymentmethod', 'label' => '推送订单的支付方式', 'type' => 'text', 'help' => 'WHMCS 中的支付网关标识，默认 mailin'],
             ],
         ];
     }
@@ -53,9 +55,10 @@ return new class extends \plugins\Integration {
             if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) { $skipped++; continue; }
             if (\think\Db::table('user')->where('email', $email)->find()) { $skipped++; continue; }
             $name = trim((string)($c['firstname'] ?? '') . ' ' . (string)($c['lastname'] ?? ''));
+            $password = generate_password(18);
             \think\Db::table('user')->insert([
                 'email' => $email,
-                'password' => password_hash(generate_password(18), PASSWORD_DEFAULT),
+                'password' => password_hash($password, PASSWORD_DEFAULT),
                 'name' => $name !== '' ? $name : $email,
                 'company' => (string)($c['companyname'] ?? ''),
                 'phone' => (string)($c['phonenumber'] ?? ''),
@@ -70,6 +73,82 @@ return new class extends \plugins\Integration {
         }
         $this->log('WHMCS 拉取完成，新增 ' . $created . '，跳过 ' . $skipped);
         return ['ok' => true, 'msg' => '拉取完成：新增 ' . $created . ' 个客户，跳过 ' . $skipped . ' 个', 'created' => $created, 'skipped' => $skipped, 'total' => count($rows)];
+    }
+
+    /** 拉取 WHMCS 产品（可用于核对货源产品，或在「货源 / 上游」中作为上游） */
+    public function pullProducts(): array
+    {
+        $res = $this->call('GetProducts');
+        if (($res['result'] ?? '') !== 'success') {
+            return ['ok' => false, 'error' => 'WHMCS: ' . ($res['message'] ?? '产品拉取失败')];
+        }
+        $rows = $res['products']['product'] ?? $res['products'] ?? [];
+        if (!is_array($rows)) $rows = [];
+        $products = [];
+        foreach ($rows as $p) {
+            if (!is_array($p)) continue;
+            $pricing = [];
+            $sets = (array)($p['pricing'] ?? []);
+            $currency = strtoupper((string)($this->config('currency', cfg('currency', 'CNY'))));
+            if (!isset($sets[$currency]) && $sets) {
+                $first = reset($sets);
+                if (is_array($first)) $sets = [$currency => $first];
+            }
+            $set = (array)($sets[$currency] ?? []);
+            $map = ['monthly' => 'monthly', 'quarterly' => 'quarterly', 'semiannually' => 'semiannual',
+                'annually' => 'annual', 'biennially' => 'biennial', 'triennially' => 'triennial'];
+            foreach ($map as $w => $local) {
+                if (isset($set[$w])) $pricing[$local] = ['price' => (float)$set[$w], 'setup_fee' => (float)($set[$w === 'monthly' ? 'msetupfee' : substr($w, 0, 1) . 'setupfee'] ?? 0), 'currency' => $currency];
+            }
+            $products[] = [
+                'remote_id' => (string)($p['pid'] ?? $p['id'] ?? ''),
+                'name' => (string)($p['name'] ?? ''), 'group' => (string)($p['groupname'] ?? '默认'),
+                'type' => 'host', 'description' => strip_tags((string)($p['description'] ?? '')),
+                'pricing' => $pricing, 'stock' => 0, 'raw' => $p,
+            ];
+        }
+        return ['ok' => true, 'msg' => '已拉取 ' . count($products) . ' 个 WHMCS 产品', 'products' => $products];
+    }
+
+    public function syncServices(): array
+    {
+        $res = $this->call('GetClientsProducts', ['limitnum' => 200]);
+        if (($res['result'] ?? '') !== 'success') {
+            return ['ok' => false, 'error' => 'WHMCS: ' . ($res['message'] ?? '服务拉取失败')];
+        }
+        $rows = $res['products']['product'] ?? $res['products'] ?? [];
+        return ['ok' => true, 'msg' => '远端共有 ' . count((array)$rows) . ' 个服务', 'services' => $rows];
+    }
+
+    public function pushOrder(array $order): array
+    {
+        $user = $order['user'] ?? [];
+        $client = $this->call('GetClientsDetails', ['email' => (string)($user['email'] ?? '')]);
+        $clientId = (int)($client['client']['id'] ?? $client['clientid'] ?? 0);
+        if (!$clientId) {
+            $push = $this->push($user);
+            if (empty($push['ok'])) return $push;
+            $clientId = (int)($push['client_id'] ?? 0);
+        }
+        $created = 0;
+        foreach ((array)($order['items'] ?? []) as $item) {
+            $res = $this->call('AddOrder', [
+                'clientid' => $clientId, 'pid' => (int)($item['remote_id'] ?? $item['product_id'] ?? 0),
+                'domain' => (string)($item['domain'] ?? ''), 'billingcycle' => (string)($item['cycle'] ?? 'monthly'),
+                'paymentmethod' => (string)$this->config('paymentmethod', 'mailin'), 'noemail' => 1,
+            ]);
+            if (($res['result'] ?? '') === 'success') $created++;
+        }
+        return ['ok' => true, 'msg' => '已推送 ' . $created . ' 个项目到 WHMCS'];
+    }
+
+    public function actions(): array
+    {
+        return [
+            ['label' => '拉取客户', 'action' => 'pull'],
+            ['label' => '拉取产品', 'action' => 'pullProducts'],
+            ['label' => '同步服务', 'action' => 'syncServices'],
+        ];
     }
 
     public function push(array $user): array

@@ -6,7 +6,7 @@
 declare(strict_types=1);
 session_start();
 
-const ICE_VERSION = '1.0.0';
+const ICE_VERSION = '2.0.0';
 $root = __DIR__;
 $lockFile = $root . '/install.lock.php';
 $installed = is_file($lockFile);

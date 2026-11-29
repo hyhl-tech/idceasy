@@ -12,6 +12,7 @@ INSERT INTO `ice_config` (`k`,`v`) VALUES
 ('theme','default'),
 ('invoice_due_days','7'),
 ('invoice_prefix','INV'),
+('order_prefix','O'),
 ('auto_renew_days','14'),
 ('suspend_days','3'),
 ('terminate_days','30'),
@@ -45,6 +46,20 @@ INSERT INTO `ice_config` (`k`,`v`) VALUES
 ('announce_home_count','3'),
 ('host_default_suspend_days','3'),
 ('host_default_terminate_days','30'),
+('site_logo',''),
+('custom_css',''),
+('custom_js',''),
+('front_notice',''),
+('nav_custom',''),
+('ticket_attachment_enabled','1'),
+('ticket_attachment_max','5'),
+('ticket_attachment_size','5'),
+('password_min_length','8'),
+('api_rate_limit','120'),
+('supplier_default_markup','20'),
+('supplier_auto_price','1'),
+('notify_events','order.paid,ticket.created,host.provisioned'),
+('schema_version','2.0.0'),
 ('debug','0');
 
 INSERT INTO `ice_admin_role` (`id`,`name`,`permissions`,`created_at`) VALUES

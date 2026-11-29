@@ -24,6 +24,18 @@ class Client extends Base
         }
         $status = (string)$this->request->param('status', '');
         if ($status !== '') $q->where('status', (int)$status);
+        if ($this->wantsExport()) {
+            $rows = $q->limit(5000)->select();
+            return $this->exportCsv('clients-' . date('Ymd') . '.csv', [
+                'id' => 'ID', 'email' => '邮箱', 'name' => '姓名', 'company' => '公司', 'phone' => '电话',
+                'balance' => '余额', 'credit_limit' => '信用额度', 'currency' => '货币', 'status' => '状态', 'created_at' => '注册时间',
+            ], $rows, fn($r) => [
+                'id' => $r['id'], 'email' => $r['email'], 'name' => $r['name'], 'company' => $r['company'],
+                'phone' => $r['phone'], 'balance' => $r['balance'], 'credit_limit' => $r['credit_limit'],
+                'currency' => $r['currency'], 'status' => (int)$r['status'] === 1 ? '正常' : '禁用',
+                'created_at' => $r['created_at'],
+            ]);
+        }
         $pagination = $q->order('id', 'desc')->paginate(20, $this->pageNo());
         return $this->view('table', [
             'title' => '客户管理',
@@ -71,7 +83,7 @@ class Client extends Base
         $email = strtolower(trim((string)$this->request->param('email')));
         $password = (string)$this->request->param('password');
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) return $this->error('邮箱格式不正确');
-        if (strlen($password) < 8) return $this->error('密码至少 8 位');
+        if (strlen($password) < password_min_length()) return $this->error('密码至少 ' . password_min_length() . ' 位');
         if (Db::table('user')->where('email', $email)->exists()) return $this->error('邮箱已存在');
         $id = Db::table('user')->insert([
             'email' => $email, 'password' => password_hash($password, PASSWORD_DEFAULT),
@@ -107,10 +119,15 @@ class Client extends Base
         ];
         $newPassword = (string)$this->request->param('password');
         if ($newPassword !== '') {
-            if (strlen($newPassword) < 8) return $this->error('密码至少 8 位');
+            if (strlen($newPassword) < password_min_length()) return $this->error('密码至少 ' . password_min_length() . ' 位');
             $data['password'] = password_hash($newPassword, PASSWORD_DEFAULT);
         }
         Db::table('user')->where('id', $id)->update($data);
+        try {
+            \app\service\CustomFields::save('client', $id, (array)$this->request->param('cf', []));
+        } catch (\Throwable $e) {
+            return $this->error('资料已保存，但自定义字段未通过：' . $e->getMessage());
+        }
         $this->logAction('编辑客户', ['id' => $id, 'fields' => array_keys($data)]);
         return $this->success('客户资料已更新', admin_url('/client/' . $id));
     }

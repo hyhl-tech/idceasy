@@ -38,7 +38,7 @@ class Setting extends Base
                     return $this->error('当前密码错误');
                 }
                 $new = (string)$this->request->param('new_password');
-                if (strlen($new) < 8) return $this->error('新密码至少 8 位');
+                if (strlen($new) < password_min_length()) return $this->error('新密码至少 ' . password_min_length() . ' 位');
                 if ($new !== (string)$this->request->param('new_password2')) return $this->error('两次密码不一致');
                 Db::table('admin')->where('id', $admin['id'])->update(['password' => password_hash($new, PASSWORD_DEFAULT)]);
                 $this->logAction('修改管理员密码');
@@ -84,18 +84,22 @@ class Setting extends Base
                 ['name' => 'site_name', 'label' => '站点名称', 'type' => 'text'],
                 ['name' => 'site_url', 'label' => '站点地址', 'type' => 'text', 'help' => '如 https://idceasy.site，用于邮件链接与回调'],
                 ['name' => 'site_slogan', 'label' => '站点标语', 'type' => 'text'],
+                ['name' => 'site_logo', 'label' => 'Logo 图片地址', 'type' => 'text', 'help' => '留空使用文字 Logo'],
                 ['name' => 'company_name', 'label' => '公司名称', 'type' => 'text'],
                 ['name' => 'company_email', 'label' => '联系邮箱', 'type' => 'text'],
                 ['name' => 'company_phone', 'label' => '联系电话', 'type' => 'text'],
                 ['name' => 'company_address', 'label' => '公司地址', 'type' => 'text'],
                 ['name' => 'icp', 'label' => 'ICP 备案号', 'type' => 'text'],
                 ['name' => 'footer_html', 'label' => '页脚附加 HTML', 'type' => 'textarea'],
+                ['name' => 'front_notice', 'label' => '前台通知条', 'type' => 'textarea', 'help' => '显示在页面顶部，支持 HTML'],
                 ['name' => 'currency', 'label' => '默认货币', 'type' => 'select', 'options' => $currencies],
                 ['name' => 'theme', 'label' => '前台主题', 'type' => 'select', 'options' => $themes],
                 ['name' => 'announce_home_count', 'label' => '首页公告数量', 'type' => 'number'],
                 ['name' => 'signup_enabled', 'label' => '允许注册', 'type' => 'checkbox'],
                 ['name' => 'require_email_verify', 'label' => '注册需验证邮箱', 'type' => 'checkbox'],
                 ['name' => 'maintenance', 'label' => '维护模式', 'type' => 'checkbox', 'help' => '开启后前台显示维护提示'],
+                ['name' => 'custom_css', 'label' => '自定义 CSS', 'type' => 'code', 'rows' => 8, 'help' => '追加到前台所有页面'],
+                ['name' => 'custom_js', 'label' => '自定义 JS', 'type' => 'code', 'rows' => 8, 'help' => '追加到前台所有页面底部'],
             ]],
             'mail' => ['title' => '邮件设置', 'icon' => 'mail', 'fields' => [
                 ['name' => 'mail_driver', 'label' => '发送方式', 'type' => 'select',
@@ -110,6 +114,8 @@ class Setting extends Base
                 ['name' => 'smtp_from_name', 'label' => '发件人名称', 'type' => 'text'],
             ]],
             'billing' => ['title' => '计费设置', 'icon' => 'file', 'fields' => [
+                ['name' => 'invoice_prefix', 'label' => '账单编号前缀', 'type' => 'text'],
+                ['name' => 'order_prefix', 'label' => '订单编号前缀', 'type' => 'text'],
                 ['name' => 'invoice_due_days', 'label' => '账单有效期（天）', 'type' => 'number'],
                 ['name' => 'renewal_days', 'label' => '提前生成续费账单（天）', 'type' => 'number'],
                 ['name' => 'suspend_days', 'label' => '逾期暂停（天）', 'type' => 'number'],
@@ -134,7 +140,59 @@ class Setting extends Base
                 ['name' => 'api_cube_enabled', 'label' => '启用魔方财务桥接 API', 'type' => 'checkbox'],
                 ['name' => 'api_cube_key', 'label' => '魔方桥接密钥', 'type' => 'password'],
                 ['name' => 'cron_token', 'label' => '定时任务令牌', 'type' => 'text', 'readonly' => true],
+                ['name' => 'api_rate_limit', 'label' => 'API 每分钟请求上限', 'type' => 'number', 'help' => '0 表示不限制'],
             ]],
+            'notification' => ['title' => '通知设置', 'icon' => 'bell', 'fields' => [
+                ['name' => 'notify_events', 'label' => '需要投递的事件', 'type' => 'text', 'help' => '逗号分隔，留空表示全部；如 order.paid,ticket.created,host.provisioned'],
+                ['name' => 'notify_admin_email', 'label' => '管理员通知邮箱', 'type' => 'text', 'help' => '可选，用于邮件兜底通知'],
+                ['name' => 'ticket_attachment_enabled', 'label' => '允许工单附件', 'type' => 'checkbox'],
+                ['name' => 'ticket_attachment_size', 'label' => '附件大小上限（MB）', 'type' => 'number'],
+            ]],
+            'security' => ['title' => '安全设置', 'icon' => 'shield', 'fields' => [
+                ['name' => 'password_min_length', 'label' => '密码最小长度', 'type' => 'number'],
+                ['name' => 'admin_login_notify', 'label' => '管理员异地登录提醒', 'type' => 'checkbox', 'help' => '需配置通知渠道或邮件'],
+                ['name' => 'force_https', 'label' => '强制 HTTPS', 'type' => 'checkbox', 'help' => '开启后 HTTP 请求会跳转到 HTTPS，请确保证书已配置'],
+            ]],
+            'supplier' => ['title' => '货源设置', 'icon' => 'cloud', 'fields' => [
+                ['name' => 'supplier_default_markup', 'label' => '默认加价（%）', 'type' => 'number', 'help' => '新建货源时的默认值'],
+                ['name' => 'supplier_auto_price', 'label' => '默认自动定价', 'type' => 'checkbox', 'help' => '同步上游产品时自动覆盖售价'],
+            ]],
+            'account' => ['title' => '管理员账户', 'icon' => 'shield', 'fields' => []],
         ];
+    }
+
+    /** 自定义配置项：key 以 custom_ 开头，模板中用 {cfg('custom_xxx')} 读取 */
+    public function custom(): Response
+    {
+        if (!can('setting.custom')) throw new \think\HttpException('无权管理自定义配置', 403);
+        if ($this->request->isPost()) {
+            $action = (string)$this->request->param('action', 'save');
+            if ($action === 'delete') {
+                $key = (string)$this->request->param('key');
+                if (preg_match('/^custom_[a-zA-Z0-9_\-]+$/', $key)) {
+                    Db::table('config')->where('k', $key)->delete();
+                    Db::table('config')->where('k', 'desc_' . $key)->delete();
+                    $this->logAction('删除自定义配置', ['key' => $key]);
+                }
+                return $this->success('已删除', admin_url('/settings/custom'));
+            }
+            $key = trim((string)$this->request->param('key'));
+            if (!preg_match('/^custom_[a-zA-Z0-9_\-]{1,50}$/', $key)) {
+                return $this->error('配置键必须以 custom_ 开头，只能包含字母、数字、下划线和短横线');
+            }
+            cfg_set($key, (string)$this->request->param('value'));
+            cfg_set('desc_' . $key, (string)$this->request->param('description'));
+            $this->logAction('保存自定义配置', ['key' => $key]);
+            return $this->success('已保存', admin_url('/settings/custom'));
+        }
+        $rows = Db::table('config')->whereRaw("`k` LIKE 'custom\\_%'", [])->order('k')->select();
+        $items = [];
+        foreach ($rows as $row) {
+            $items[] = [
+                'key' => $row['k'], 'value' => $row['v'],
+                'description' => (string)cfg('desc_' . $row['k'], ''),
+            ];
+        }
+        return $this->view('setting_custom', ['items' => $items, 'title' => '自定义配置']);
     }
 }

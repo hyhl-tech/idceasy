@@ -259,3 +259,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); box-sh
   .search-bar .btn { width: 100%; }
   .table { min-width: 560px; }
 }
+
+.front-notice{background:#eff6ff;border-bottom:1px solid #dbeafe;color:#1e40af;font-size:13px;padding:9px 0;text-align:center}
+.front-notice a{color:#1d4ed8;text-decoration:underline}
+

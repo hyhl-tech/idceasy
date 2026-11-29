@@ -1,0 +1,42 @@
+{include header}
+<div class="adm-head">
+  <div><h1>角色权限</h1><p>使用权限矩阵精确控制后台可见范围；插件页面使用 plugin.view 或自定义权限。</p></div>
+</div>
+
+<div class="grid-2" style="grid-template-columns:1.6fr 1fr;align-items:start">
+  <div class="card" style="padding:0;overflow:hidden">
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>ID</th><th>角色</th><th>员工</th><th>权限数</th><th class="actions">操作</th></tr></thead>
+        <tbody>
+          {loop $roles as $r}
+          <tr>
+            <td>{$r.id}</td>
+            <td><strong>{$r.name}</strong>{if $r.id == 1}<span class="badge blue" style="margin-left:8px">内置</span>{/if}</td>
+            <td>{$r.staff_count}</td>
+            <td>{if $r.id == 1}全部{else}{count($r.permissions_list)}{/if}</td>
+            <td class="actions">
+              <a href="{admin_url('/role/' . $r.id . '/permissions')}">权限矩阵</a>
+              {if $r.id != 1}
+              <form method="post" action="{admin_url('/role/' . $r.id . '/delete')}" style="display:inline" data-confirm="确定删除该角色？">
+                {csrf}<button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+              {/if}
+            </td>
+          </tr>
+          {/loop}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-title"><h3>新建角色</h3></div>
+    <form method="post" action="{admin_url('/role/create')}">
+      {csrf}
+      <div class="form-row"><label>角色名称</label><input type="text" name="name" required placeholder="例如：财务专员"></div>
+      <button class="btn btn-primary" type="submit">创建角色</button>
+    </form>
+    <div class="form-help mt-2">创建后进入权限矩阵勾选权限。超级管理员（角色 1）始终拥有全部权限。</div>
+  </div>
+</div>
+{include footer}

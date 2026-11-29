@@ -1,0 +1,40 @@
+{include header}
+<div class="container">
+  <div class="uc-layout">
+    {include user/sidebar}
+    <main class="uc-main">
+      <div class="page-head"><div><h1>两步验证</h1><p class="small muted" style="margin:2px 0 0">使用 Google Authenticator、Microsoft Authenticator、1Password 等 App。</p></div></div>
+      {if $error}<div class="alert error">{$error}</div>{/if}
+      <div class="panel" style="max-width:720px">
+        {if $enabled}
+        <div class="alert ok">两步验证已开启。登录时需要输入验证器中的 6 位动态码。</div>
+        <form method="post" action="{url('/user/2fa')}" data-confirm="关闭后账户安全性会降低，确定继续？">
+          {csrf}<input type="hidden" name="action" value="disable">
+          <div class="form-row"><label>当前密码</label><input type="password" name="password" required autocomplete="current-password"></div>
+          <button class="btn btn-danger" type="submit">关闭两步验证</button>
+        </form>
+        {else}
+        <div class="grid grid-2" style="align-items:start;gap:22px">
+          <div>
+            <h3 style="font-size:15px;margin-bottom:8px">1. 添加账户</h3>
+            <p class="small muted">在验证器中手动添加账户，或复制下方链接生成二维码。</p>
+            <div class="form-row"><label>密钥（Secret）</label><div class="mono" style="background:#f9fafb;border:1px solid var(--line);border-radius:9px;padding:10px;word-break:break-all">{$secret}</div></div>
+            <div class="form-row"><label>otpauth 链接</label><div class="mono small" style="background:#f9fafb;border:1px solid var(--line);border-radius:9px;padding:10px;word-break:break-all">{$uri}</div></div>
+            <div class="flex"><button class="btn btn-sm" type="button" data-copy="{$secret}">复制密钥</button><button class="btn btn-sm" type="button" data-copy="{$uri}">复制链接</button></div>
+          </div>
+          <div>
+            <h3 style="font-size:15px;margin-bottom:8px">2. 验证</h3>
+            <p class="small muted">输入 App 中显示的 6 位动态码完成绑定。</p>
+            <form method="post" action="{url('/user/2fa')}">
+              {csrf}
+              <div class="form-row"><label>动态验证码</label><input type="text" name="code" inputmode="numeric" maxlength="6" required style="letter-spacing:.35em;font-size:20px;text-align:center"></div>
+              <button class="btn btn-primary" type="submit">开启两步验证</button>
+            </form>
+          </div>
+        </div>
+        {/if}
+      </div>
+    </main>
+  </div>
+</div>
+{include footer}
